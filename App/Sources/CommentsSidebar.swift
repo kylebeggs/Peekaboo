@@ -189,6 +189,10 @@ private struct ThreadCard: View {
                 .buttonStyle(.borderless)
                 .help("Jump to highlight")
             }
+            // The action row (and its trash) is hidden while collapsed; surface delete here.
+            if isCollapsed {
+                deleteButton
+            }
         }
     }
 
@@ -243,13 +247,17 @@ private struct ThreadCard: View {
                 Button("Reopen") { store.setStatus(.open, for: thread.id) }
             }
             Spacer()
-            Button(role: .destructive) { store.delete(thread.id) } label: {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
-            .help("Delete comment")
+            deleteButton
         }
         .font(.caption)
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive) { store.delete(thread.id) } label: {
+            Image(systemName: "trash")
+        }
+        .buttonStyle(.borderless)
+        .help("Delete comment")
     }
 
     private var cardBackground: some View {
