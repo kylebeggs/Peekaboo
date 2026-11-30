@@ -7,6 +7,10 @@ import MarkdownRenderer
 // narrower frame.
 let reviewWindowSize = NSSize(width: 2081, height: 1437)
 
+// The comments sidebar's opening width, also placed by hand: the diff's layout priority
+// makes `HSplitView` open the sidebar at its minimum width, whatever its ideal.
+let reviewSidebarWidth = 460.0
+
 /// Window content for a repo review: the split diff on the left, the same comments
 /// sidebar documents use on the right.
 struct ReviewView: View {
@@ -28,7 +32,8 @@ struct ReviewView: View {
                 .layoutPriority(1)
             if showComments {
                 CommentsSidebar(store: model.store)
-                    .frame(minWidth: minSidebarWidth, idealWidth: 360, maxWidth: 460, maxHeight: .infinity)
+                    .frame(minWidth: minSidebarWidth, idealWidth: reviewSidebarWidth, maxWidth: reviewSidebarWidth, maxHeight: .infinity)
+                    .onAppear { applyDefaultSidebarWidth() }
             }
         }
         .frame(minWidth: 640, minHeight: 360)
@@ -69,7 +74,10 @@ struct ReviewView: View {
         .focusedSceneValue(\.refreshReview, RefreshReviewAction { model.refresh() })
         .background(WindowAccessor { resolved in
             window.value = resolved
-            if let resolved { applyDefaultSize(to: resolved) }
+            if let resolved {
+                applyDefaultSize(to: resolved)
+                applyDefaultSidebarWidth()
+            }
         })
         // Coming back to the window is the moment the reader wants current state; it
         // also picks up a base changed by re-running `peekaboo diff <base>`.
@@ -102,6 +110,16 @@ struct ReviewView: View {
         window.setFrame(frame, display: true)
     }
 
+    /// Runs when the window resolves and each time the sidebar is shown again. Deferred a
+    /// turn because the split view has not laid out its panes when either caller runs.
+    private func applyDefaultSidebarWidth() {
+        DispatchQueue.main.async {
+            guard let split = window.value?.contentView?.firstDescendant(NSSplitView.self),
+                  split.arrangedSubviews.count == 2 else { return }
+            split.setPosition(split.bounds.width - split.dividerThickness - reviewSidebarWidth, ofDividerAt: 0)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         // The web view stays mounted once there is something to show: an error from a
         // later refresh (say, mid-rebase) must not throw away the page and its scroll
@@ -121,5 +139,14 @@ struct ReviewView: View {
                     .background(.regularMaterial)
             }
         }
+    }
+}
+
+private extension NSView {
+    func firstDescendant<T: NSView>(_ type: T.Type) -> T? {
+        for view in subviews {
+            if let match = (view as? T) ?? view.firstDescendant(type) { return match }
+        }
+        return nil
     }
 }
