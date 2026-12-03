@@ -36,6 +36,7 @@ final class ReviewModel: ObservableObject {
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var markers: [Marker] = []
     @Published private(set) var base: GitRunner.Base?
+    @Published private(set) var head: GitRunner.Head?
     @Published private(set) var error: String?
     @Published private(set) var isRefreshing = false
 
@@ -117,6 +118,7 @@ final class ReviewModel: ObservableObject {
     private func adopt(_ output: ReviewWorker.Output) {
         result = output
         base = output.base
+        head = output.head
         store.setDiffContext(DiffContext(repo: root.path, base: output.base.ref, baseSHA: output.base.sha))
 
         // Drop Viewed marks whose file changed or left the diff.
@@ -133,7 +135,7 @@ final class ReviewModel: ObservableObject {
         notices.append(contentsOf: output.notices)
         let previous = Dictionary(uniqueKeysWithValues: (snapshot?.files ?? []).map { ($0.id, $0) })
         snapshot = Snapshot(
-            summary: DiffRenderer.summaryHTML(files: output.files.map(\.diff), base: output.base.label, notices: notices),
+            summary: DiffRenderer.summaryHTML(files: output.files.map(\.diff), base: output.base.label, head: output.head.label, notices: notices),
             files: output.files.map { file in
                 let key = self.key(for: file)
                 // Reuse the assembled element when nothing about it changed: the
@@ -250,6 +252,7 @@ final class ReviewWorker {
 
     struct Output {
         let base: GitRunner.Base
+        let head: GitRunner.Head
         let files: [File]
         let notices: [String]
         let signature: String
@@ -283,6 +286,7 @@ final class ReviewWorker {
         // while this window is open, and the next refresh should follow it.
         let requested = ReviewSession.base(from: (try? String(contentsOf: requestURL, encoding: .utf8)) ?? "")
         let base = try git.resolveBase(requested)
+        let head = git.head()
         let raw = try git.diff(against: base.sha)
 
         var notices: [String] = []
@@ -299,7 +303,9 @@ final class ReviewWorker {
         }
 
         var hasher = SHA256()
-        hasher.update(data: Data((base.sha + "\n" + raw).utf8))
+        // The head is hashed too: committing or switching branches can leave the diff
+        // itself untouched, and the header would then keep naming the old commit.
+        hasher.update(data: Data((base.sha + "\n" + head.label + "\n" + raw).utf8))
         for diff in untrackedDiffs { hasher.update(data: Data(diff.digest.utf8)) }
         for path in input.forceLoaded.sorted() { hasher.update(data: Data(("!" + path).utf8)) }
         let signature = hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -333,7 +339,7 @@ final class ReviewWorker {
             return File(id: id, diff: diff, changeDigest: diff.changeDigest, body: body, bodyKey: bodyKey)
         }
         bodies = bodies.filter { live.contains($0.key) }
-        return Output(base: base, files: files, notices: notices, signature: signature)
+        return Output(base: base, head: head, files: files, notices: notices, signature: signature)
     }
 
     private func render(_ diff: FileDiff, base: GitRunner.Base, force: Bool, budget: inout Int) -> DiffRenderer.Body {

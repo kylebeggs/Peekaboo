@@ -233,16 +233,17 @@ public final class DiffRenderer {
     }
 
     /// The strip above the files: totals, what the diff is against, and any notices.
-    public static func summaryHTML(files: [FileDiff], base: String, notices: [String] = []) -> String {
+    public static func summaryHTML(files: [FileDiff], base: String, head: String? = nil, notices: [String] = []) -> String {
         var out = ""
+        let on = head.map { "on <span class=\"head\">\(escapeHTML($0))</span> " } ?? ""
         if files.isEmpty {
-            out += "<div class=\"empty\">No changes against \(escapeHTML(base)).</div>"
+            out += "<div class=\"empty\">No changes \(on)against \(escapeHTML(base)).</div>"
         } else {
             let additions = files.reduce(0) { $0 + $1.additions }
             let deletions = files.reduce(0) { $0 + $1.deletions }
             out += "<div class=\"line\"><span class=\"count\">\(files.count) file\(files.count == 1 ? "" : "s") changed</span>"
             out += "<span><span class=\"plus\">+\(additions)</span> <span class=\"minus\">−\(deletions)</span></span>"
-            out += "<span class=\"base\">against \(escapeHTML(base))</span></div>"
+            out += "<span class=\"base\">\(on)against \(escapeHTML(base))</span></div>"
         }
         for notice in notices {
             out += "<div class=\"notice\">\(escapeHTML(notice))</div>"

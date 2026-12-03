@@ -38,7 +38,7 @@ struct ReviewView: View {
         }
         .frame(minWidth: 640, minHeight: 360)
         .navigationTitle(model.root.lastPathComponent)
-        .navigationSubtitle(model.base.map { "against \($0.label)" } ?? "")
+        .navigationSubtitle(subtitle)
         .toolbar {
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([model.root])
@@ -118,6 +118,12 @@ struct ReviewView: View {
                   split.arrangedSubviews.count == 2 else { return }
             split.setPosition(split.bounds.width - split.dividerThickness - reviewSidebarWidth, ofDividerAt: 0)
         }
+    }
+
+    private var subtitle: String {
+        guard let base = model.base else { return "" }
+        let on = model.head.map { "on \($0.label) " } ?? ""
+        return "\(on)against \(base.label)"
     }
 
     @ViewBuilder private var content: some View {

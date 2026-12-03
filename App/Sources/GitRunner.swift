@@ -20,6 +20,23 @@ struct GitRunner {
         var label: String { "\(ref) @ \(sha.prefix(7))" }
     }
 
+    /// What is checked out: the review's "after" side, less the uncommitted work.
+    struct Head: Equatable {
+        /// The branch name, or nil when `HEAD` is detached.
+        var branch: String?
+        /// The commit, or nil before the first commit.
+        var sha: String?
+
+        var label: String {
+            switch (branch, sha) {
+            case let (branch?, sha?): return "\(branch) @ \(sha.prefix(7))"
+            case let (nil, sha?): return "detached @ \(sha.prefix(7))"
+            case let (branch?, nil): return "\(branch) (no commits)"
+            case (nil, nil): return "HEAD"
+            }
+        }
+    }
+
     let root: URL
 
     /// Output beyond this is not a diff anyone will read; the run is cut short.
@@ -56,6 +73,12 @@ struct GitRunner {
         }
         // Unrelated histories: there is no fork point, so compare with the ref itself.
         return Base(ref: ref, sha: try text(["rev-parse", "--verify", ref + "^{commit}"]))
+    }
+
+    /// The checked-out branch and commit.
+    func head() -> Head {
+        Head(branch: try? text(["symbolic-ref", "--quiet", "--short", "HEAD"]),
+             sha: try? text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))
     }
 
     /// The unified diff from `base` to the working tree (so uncommitted work is

@@ -33,6 +33,7 @@ enum DiffCSS {
     #pkb-summary .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
     #pkb-summary .count { font-weight: 600; }
     #pkb-summary .base { color: var(--fg-muted); }
+    #pkb-summary .head { color: var(--fg); font-weight: 600; }
     #pkb-summary .notice, #pkb-summary .empty { margin-top: 8px; color: var(--fg-muted); }
     #pkb-summary .empty { padding: 48px 0; text-align: center; font-size: 15px; }
     #pkb-files { padding: 10px 16px 40px; }
