@@ -95,6 +95,25 @@ final class DiffReviewTests: XCTestCase {
         XCTAssertEqual(files.last?.path, "tricky.txt", "the look-alike lines must not start a new file")
     }
 
+    func testWindowsLineEndingsDoNotSwallowTheNextFile() throws {
+        func patch(_ name: String, _ eol: String) -> String {
+            "diff --git a/\(name) b/\(name)\nindex 1111111..2222222 100644\n--- a/\(name)\n+++ b/\(name)\n"
+                + "@@ -1,3 +1,3 @@\n let a = 1\(eol)\n-let b = 2\(eol)\n+let b = 3\(eol)\n let c = 4\(eol)\n"
+        }
+        let files = UnifiedDiff.parse(patch("crlf.swift", "\r") + patch("next.swift", ""))
+        XCTAssertEqual(files.map(\.path), ["crlf.swift", "next.swift"])
+        let file = try XCTUnwrap(files.first)
+        XCTAssertEqual(file.hunks.first?.lines.map(\.text), ["let a = 1", "let b = 2", "let b = 3", "let c = 4"])
+
+        // Highlighting matches diff lines to the file's own, which still has its `\r\n`.
+        var budget = DiffRenderer.highlightBudget
+        let html = DiffRenderer().body(
+            for: file, old: "let a = 1\r\nlet b = 2\r\nlet c = 4\r\n", new: "let a = 1\r\nlet b = 3\r\nlet c = 4\r\n",
+            forceLoad: false, budget: &budget).html
+        XCTAssertEqual(html.components(separatedBy: "hljs-keyword").count - 1, 6, html)
+        XCTAssertFalse(html.utf8.contains(UInt8(ascii: "\r")), html)
+    }
+
     // MARK: - Renderer
 
     func testHunkInsideBlockCommentIsHighlightedFromWholeFile() throws {

@@ -103,7 +103,7 @@ public struct FileDiff: Equatable {
 /// Parser for `git diff` output. Expects git's default `a/` and `b/` path prefixes.
 public enum UnifiedDiff {
     public static func parse(_ text: String) -> [FileDiff] {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = split(text)
         var files: [FileDiff] = []
         var index = 0
         while index < lines.count {
@@ -135,11 +135,9 @@ public enum UnifiedDiff {
             return file
         }
         guard !text.isEmpty else { return file }
-        var parts = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let endsWithNewline = parts.last?.isEmpty == true
-        if endsWithNewline { parts.removeLast() }
+        let (parts, endsWithNewline) = fileLines(text)
         var lines = parts.enumerated().map { offset, part in
-            DiffLine(kind: .added, oldNumber: nil, newNumber: offset + 1, text: String(part))
+            DiffLine(kind: .added, oldNumber: nil, newNumber: offset + 1, text: part)
         }
         if !endsWithNewline, !lines.isEmpty { lines[lines.count - 1].noNewline = true }
         file.hunks = [DiffHunk(oldStart: 0, oldCount: 0, newStart: 1, newCount: lines.count,
@@ -233,18 +231,18 @@ public enum UnifiedDiff {
                 if !hunk.lines.isEmpty { hunk.lines[hunk.lines.count - 1].noNewline = true }
             case "+":
                 hunk.lines.append(DiffLine(kind: .added, oldNumber: nil, newNumber: newNumber,
-                                           text: String(line.dropFirst())))
+                                           text: lineText(line.dropFirst())))
                 newNumber += 1
                 newLeft -= 1
             case "-":
                 hunk.lines.append(DiffLine(kind: .removed, oldNumber: oldNumber, newNumber: nil,
-                                           text: String(line.dropFirst())))
+                                           text: lineText(line.dropFirst())))
                 oldNumber += 1
                 oldLeft -= 1
             default:
                 // A context line; tolerate one whose leading space was stripped.
                 hunk.lines.append(DiffLine(kind: .context, oldNumber: oldNumber, newNumber: newNumber,
-                                           text: String(line.dropFirst())))
+                                           text: lineText(line.dropFirst())))
                 oldNumber += 1
                 newNumber += 1
                 oldLeft -= 1
@@ -353,6 +351,27 @@ public enum UnifiedDiff {
             }
         }
         return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Splits at newline bytes, as git does. `split(separator: "\n")` on the string would
+    /// not: to Swift `\r\n` is a single character, which is not `"\n"`, so a file with
+    /// Windows line endings would come out as one line and swallow the files after it.
+    static func split(_ text: String) -> [Substring] {
+        text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { Substring($0) }
+    }
+
+    /// A line's text without the carriage return of a Windows line ending, which would
+    /// otherwise end up in the page and in comment quotes.
+    private static func lineText(_ line: Substring) -> String {
+        String(line.last == "\r" ? line.dropLast() : line)
+    }
+
+    /// A file's lines as git counts them, with no empty line after the last.
+    static func fileLines(_ text: String) -> (lines: [String], endsWithNewline: Bool) {
+        var parts = split(text)
+        let endsWithNewline = parts.last?.isEmpty == true
+        if endsWithNewline { parts.removeLast() }
+        return (parts.map(lineText), endsWithNewline)
     }
 
     static func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {

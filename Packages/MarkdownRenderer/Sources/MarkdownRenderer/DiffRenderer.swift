@@ -117,10 +117,12 @@ public final class DiffRenderer {
     private func highlighted(_ contents: String?, path: String?, budget: inout Int, deferred: inout Bool) -> SideLines? {
         guard let contents, let path, contents.utf8.count <= limits.maxHighlightBytes,
               let language = Self.language(forPath: path) else { return nil }
-        let source = contents.split(separator: "\n", omittingEmptySubsequences: false)
+        // Diff lines carry no carriage returns, so neither may the text they are matched to.
+        let text = contents.replacingOccurrences(of: "\r\n", with: "\n")
+        let source = UnifiedDiff.split(text)
         guard !source.contains(where: { $0.utf8.count > limits.maxLineLength }) else { return nil }
         var exhausted = false
-        let html = highlighter.lines(of: contents, language: language, budget: &budget, exhausted: &exhausted)
+        let html = highlighter.lines(of: text, language: language, budget: &budget, exhausted: &exhausted)
         if exhausted { deferred = true }
         guard let html, html.count == source.count else { return nil }
         return SideLines(source: source, html: html)
