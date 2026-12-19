@@ -68,6 +68,9 @@ changes the way you would a pull request, without pushing anything:
   `peekaboo diff HEAD~3`.
 - **Side by side** — old on the left, new on the right, removed lines red and added lines green,
   syntax-highlighted, with the changed part of each edited line marked.
+- **Expand context** — the arrows on each `@@` bar show 20 more lines above or below, and
+  **Expand all** in a file's header shows the whole file. **Collapse** puts it back; lines with an
+  open comment stay visible.
 - **Viewed** — tick a file's Viewed box to collapse it. If that file's changes later differ, it
   un-views itself, as on GitHub.
 - **Comments** — click a line number, or select some code and press **Comment**. Threads appear in

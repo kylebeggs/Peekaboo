@@ -69,6 +69,12 @@ enum DiffCSS {
       user-select: none; -webkit-user-select: none;
     }
     .viewed input { margin: 0; }
+    .ctx {
+      flex: none; margin-left: auto; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--bg); color: var(--fg-muted); font: inherit; cursor: pointer;
+    }
+    .ctx + .viewed { margin-left: 0; }
+    .ctx:hover { color: var(--accent); }
     .body { border-radius: 0 0 6px 6px; overflow: hidden; }
     .note { padding: 18px 16px; color: var(--fg-muted); text-align: center; }
     .note button {
@@ -105,6 +111,13 @@ enum DiffCSS {
     .t:empty::before { content: "\200b"; }
     td.nonl .t::after { content: " \29B8"; color: var(--minus); }
     tr.hunk td { background: var(--hunk-bg); color: var(--fg-muted); user-select: none; -webkit-user-select: none; }
+    tr.hunk td.ex { height: 24px; white-space: nowrap; }
+    td.ex button {
+      width: 50%; height: 24px; padding: 0; border: 0; background: transparent;
+      color: var(--accent); font: 600 13px/24px -apple-system, sans-serif; cursor: pointer;
+    }
+    td.ex button:only-child { width: 100%; }
+    td.ex button:hover { background: var(--accent); color: #ffffff; }
     tr.hunk td.hh { padding: 2px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
     /* Review comments. The line-number gutter is the "add a comment" target. */

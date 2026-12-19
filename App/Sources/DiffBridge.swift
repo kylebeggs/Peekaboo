@@ -8,12 +8,14 @@ import Foundation
 ///   content changed. Swapping the whole body (what the markdown view does) would
 ///   reset every file's collapsed state and the reader's selection each time an agent
 ///   saves a file.
-/// - **Viewed / Load diff**, reported to Swift, which owns the state.
+/// - **Viewed / Load diff / expand and collapse context**, reported to Swift, which
+///   owns the state.
 /// - **Comment targets**: a click in the line-number gutter, or a text selection
 ///   resolved to the lines it covers on one side.
 /// - **Markers** on commented lines, re-applied after every patch.
 ///
-/// Page → Swift messages go to the `pkbDiff` handler: `viewed`, `load`, `comment`, `select`.
+/// Page → Swift messages go to the `pkbDiff` handler: `viewed`, `load`, `expand`,
+/// `expandAll`, `collapse`, `comment`, `select`.
 enum DiffBridge {
     static let handlerName = "pkbDiff"
 
@@ -45,8 +47,27 @@ enum DiffBridge {
         return null;
       }
 
+      // Set by "Expand all": the line at the top of the window. Expanding adds rows above
+      // it within its own file, where holding the file's top edge would not keep it still.
+      var held = null;
+      function holdLine(file) {
+        held = null;
+        if (file.getBoundingClientRect().top >= 0) { return; }
+        var edge = file.querySelector('summary').getBoundingClientRect().bottom;
+        var cells = file.querySelectorAll('td.c[data-l]');
+        for (var i = 0; i < cells.length; i++) {
+          var top = cells[i].getBoundingClientRect().top;
+          if (top >= edge) {
+            held = { id: file.id, side: sideOf(cells[i]), line: cells[i].getAttribute('data-l'), top: top };
+            return;
+          }
+        }
+      }
+
       function patch(update) {
         var root = filesRoot();
+        var line = held && update.files[held.id] ? held : null;
+        if (line) { held = null; }
         var anchor = window.scrollY > 0 ? topAnchor() : null;
         if (update.summary != null) { document.getElementById('pkb-summary').innerHTML = update.summary; }
 
@@ -79,6 +100,10 @@ enum DiffBridge {
         if (anchor) {
           var el = document.getElementById(anchor.id);
           if (el) { window.scrollBy(0, el.getBoundingClientRect().top - anchor.top); }
+        }
+        if (line) {
+          var cell = cellFor({ file: line.id, side: line.side }, line.line);
+          if (cell) { window.scrollBy(0, cell.getBoundingClientRect().top - line.top); }
         }
         applyMarkers();
       }
@@ -210,6 +235,28 @@ enum DiffBridge {
         if (load) {
           var file = fileOf(load);
           if (file) { post({ type: 'load', id: file.id }); }
+          return;
+        }
+        var expand = target.closest('button[data-pkb-expand]');
+        if (expand) {
+          var lines = expand.getAttribute('data-pkb-expand').split('-');
+          post({ type: 'expand', id: fileOf(expand).id, start: +lines[0], end: +lines[1] });
+          return;
+        }
+        var context = target.closest('button[data-pkb-context]');
+        if (context) {
+          // The button sits in the <summary>, whose own click would toggle the file.
+          event.preventDefault();
+          var owner = fileOf(context);
+          if (context.getAttribute('data-pkb-context') === 'expand') {
+            owner.open = true;
+            holdLine(owner);
+            post({ type: 'expandAll', id: owner.id });
+          } else {
+            // As with Viewed: the rows being read may be about to go.
+            if (owner.getBoundingClientRect().top < 0) { owner.scrollIntoView(); }
+            post({ type: 'collapse', id: owner.id });
+          }
           return;
         }
         var gutter = target.closest('td.n[data-n]');

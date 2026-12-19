@@ -56,6 +56,13 @@ final class ReviewModel: ObservableObject {
     /// changes have moved on since no longer matches and shows as unviewed again.
     private var viewed: [String: String]
     private var forceLoaded: Set<String> = []
+    /// Path → the old-side lines the reader has revealed beyond the hunks. Old-side
+    /// because the base stands still while the working tree is edited. Dropped when the
+    /// base moves.
+    private var expanded: [String: IndexSet] = [:]
+    /// Path → lines kept revealed because an open comment is on them. Separate from
+    /// `expanded` so that collapsing a file does not orphan its comments.
+    private var pinned: [String: IndexSet] = [:]
 
     init(requestURL: URL) {
         self.requestURL = requestURL
@@ -94,7 +101,9 @@ final class ReviewModel: ObservableObject {
         }
         inFlight = true
         isRefreshing = true
-        let input = ReviewWorker.Input(forceLoaded: forceLoaded, previous: result?.signature)
+        let input = ReviewWorker.Input(
+            forceLoaded: forceLoaded, revealed: expanded.merging(pinned) { $0.union($1) },
+            revealedBase: base?.sha, previous: result?.signature)
         worker.run(input) { [weak self] outcome in
             guard let self else { return }
             self.inFlight = false
@@ -116,6 +125,10 @@ final class ReviewModel: ObservableObject {
     }
 
     private func adopt(_ output: ReviewWorker.Output) {
+        if base?.sha != output.base.sha {
+            expanded = [:]
+            pinned = [:]
+        }
         result = output
         base = output.base
         head = output.head
@@ -129,6 +142,7 @@ final class ReviewModel: ObservableObject {
             saveViewed()
         }
         forceLoaded.formIntersection(current.keys)
+        expanded = expanded.filter { current[$0.key] != nil }
 
         var notices: [String] = []
         if let notice = output.base.notice { notices.append(notice) }
@@ -143,7 +157,7 @@ final class ReviewModel: ObservableObject {
                 // decides what to send.
                 if let old = previous[file.id], old.key == key { return old }
                 return RenderedFile(id: file.id, key: key, html: DiffRenderer.fileHTML(
-                    file.diff, id: file.id, body: file.body, viewed: isViewed(file)))
+                    file.diff, id: file.id, body: file.body, viewed: isViewed(file), context: contextControl(file)))
             })
         resolveAnchors()
     }
@@ -153,7 +167,12 @@ final class ReviewModel: ObservableObject {
     }
 
     private func key(for file: ReviewWorker.File) -> String {
-        file.bodyKey + (isViewed(file) ? "|viewed" : "")
+        file.bodyKey + "|" + contextControl(file).rawValue + (isViewed(file) ? "|viewed" : "")
+    }
+
+    private func contextControl(_ file: ReviewWorker.File) -> DiffRenderer.ContextControl {
+        if expanded[file.diff.path] != nil { return .collapse }
+        return file.canExpandAll ? .expand : .none
     }
 
     // MARK: - Page actions
@@ -168,7 +187,7 @@ final class ReviewModel: ObservableObject {
         let key = key(for: file)
         if let index = snapshot?.files.firstIndex(where: { $0.id == fileID }) {
             snapshot?.files[index] = RenderedFile(id: fileID, key: key, html: DiffRenderer.fileHTML(
-                file.diff, id: fileID, body: file.body, viewed: viewedNow))
+                file.diff, id: fileID, body: file.body, viewed: viewedNow, context: contextControl(file)))
         }
         return key
     }
@@ -180,10 +199,31 @@ final class ReviewModel: ObservableObject {
         refresh()
     }
 
+    /// An expand button: reveals `oldLines` of a file, by old-side number.
+    func expand(fileID: String, oldLines: ClosedRange<Int>) {
+        guard let file = result?.files.first(where: { $0.id == fileID }) else { return }
+        expanded[file.diff.path, default: IndexSet()].insert(integersIn: oldLines)
+        refresh()
+    }
+
+    /// "Expand all": reveals everything, including lines that leave the hunks later.
+    func expandAll(fileID: String) {
+        guard let file = result?.files.first(where: { $0.id == fileID }), file.canExpandAll else { return }
+        expanded[file.diff.path] = ReviewWorker.allLines
+        refresh()
+    }
+
+    /// Back to git's own context, except around open comments.
+    func collapse(fileID: String) {
+        guard let file = result?.files.first(where: { $0.id == fileID }) else { return }
+        expanded[file.diff.path] = nil
+        refresh()
+    }
+
     /// Starts a comment on lines `start...end` of one side of a file.
     func beginComment(fileID: String, side: DiffSide, start: Int, end: Int) {
         guard let file = result?.files.first(where: { $0.id == fileID }),
-              let anchor = DiffAnchors.anchor(in: file.diff, side: side, start: start, end: end) else { return }
+              let anchor = DiffAnchors.anchor(in: file.shown, side: side, start: start, end: end) else { return }
         store.beginInlineComment(anchor)
     }
 
@@ -191,16 +231,36 @@ final class ReviewModel: ObservableObject {
 
     /// Locates every line-anchored thread in the current diff. Threads whose lines are
     /// found get a marker in the page and a position for the sidebar's ordering; the
-    /// rest are reported as outdated.
+    /// rest are reported as outdated. An open thread on lines outside the hunks (made
+    /// after expanding) pins them, which takes one more refresh to show.
     private func resolveAnchors() {
         guard let files = result?.files else { return }
         let diffs = files.map(\.diff)
         var located: [(marker: Marker, fileIndex: Int)] = []
         var outdated: [String] = []
+        var pins: [String: IndexSet] = [:]
+        var whole: [Int: FileDiff] = [:]
+        func full(_ index: Int) -> FileDiff? {
+            if let known = whole[index] { return known }
+            guard let old = files[index].old else { return nil }
+            let diff = diffs[index].revealing(ReviewWorker.allLines, old: old)
+            whole[index] = diff
+            return diff
+        }
         for thread in store.inlineThreads {
-            guard let anchor = thread.anchor, let found = DiffAnchors.resolve(anchor, in: diffs) else {
+            guard let anchor = thread.anchor, let found = DiffAnchors.resolve(anchor, in: diffs, full: full) else {
                 outdated.append(thread.id)
                 continue
+            }
+            if !found.hidden.isEmpty {
+                let file = files[found.fileIndex]
+                if thread.status == .open {
+                    pins[file.diff.path, default: IndexSet()].formUnion(found.hidden)
+                } else if !file.shown.lines(on: found.side).contains(where: { $0.number == found.line }) {
+                    // Settled and folded away: not worth reopening the code for.
+                    outdated.append(thread.id)
+                    continue
+                }
             }
             located.append((Marker(
                 thread: thread.id, file: files[found.fileIndex].id, side: found.side.rawValue,
@@ -210,6 +270,10 @@ final class ReviewModel: ObservableObject {
         let newMarkers = located.map(\.marker)
         if newMarkers != markers { markers = newMarkers }
         store.setOutdated(outdated, order: newMarkers.map(\.thread))
+        if pins != pinned {
+            pinned = pins
+            refresh()
+        }
     }
 
     // MARK: - Viewed persistence
@@ -237,18 +301,32 @@ final class ReviewModel: ObservableObject {
 final class ReviewWorker {
     struct Input {
         let forceLoaded: Set<String>
+        /// Path → old-side lines to show beyond the hunks, valid only for `revealedBase`:
+        /// against another base the numbers would name other lines.
+        let revealed: [String: IndexSet]
+        let revealedBase: String?
         /// Signature of the last adopted output; a run that reproduces it reports "no change".
         let previous: String?
     }
 
     struct File {
         let id: String
+        /// As git gave it.
         let diff: FileDiff
+        /// `diff` with the revealed context added: what `body` displays.
+        let shown: FileDiff
+        /// The old side's contents, when the file was rendered and has one.
+        let old: String?
+        let canExpandAll: Bool
         let changeDigest: String
         let body: String
-        /// Identifies `body`: the file's patch plus whether it was force-loaded.
+        /// Identifies `body`: the file's patch, whether it was force-loaded, and what
+        /// extra context it shows.
         let bodyKey: String
     }
+
+    /// Every line of any file; revealing clips it to the file at hand.
+    static let allLines = IndexSet(integersIn: 1..<Int(Int32.max))
 
     struct Output {
         let base: GitRunner.Base
@@ -267,7 +345,7 @@ final class ReviewWorker {
     private let git: GitRunner
     private let requestURL: URL
     private let renderer = DiffRenderer()
-    private var bodies: [String: (key: String, body: String)] = [:]
+    private var rendered: [String: File] = [:]
 
     init(root: URL, requestURL: URL) {
         git = GitRunner(root: root)
@@ -308,6 +386,10 @@ final class ReviewWorker {
         hasher.update(data: Data((base.sha + "\n" + head.label + "\n" + raw).utf8))
         for diff in untrackedDiffs { hasher.update(data: Data(diff.digest.utf8)) }
         for path in input.forceLoaded.sorted() { hasher.update(data: Data(("!" + path).utf8)) }
+        let revealed = input.revealedBase == base.sha ? input.revealed : [:]
+        for (path, lines) in revealed.sorted(by: { $0.key < $1.key }) {
+            hasher.update(data: Data(("+" + path + "\n" + Self.describe(lines)).utf8))
+        }
         let signature = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         if signature == input.previous { return nil }
 
@@ -324,25 +406,33 @@ final class ReviewWorker {
             if let count = seen[id], count > 1 { id += "-\(count)" }
             live.insert(id)
 
-            let force = input.forceLoaded.contains(diff.path)
-            let bodyKey = diff.digest + (force ? "|loaded" : "")
-            let body: String
-            if let cached = bodies[id], cached.key == bodyKey {
-                body = cached.body
-            } else {
-                let rendered = render(diff, base: base, force: force, budget: &budget)
-                body = rendered.html
-                // A body that missed out on highlighting only because this refresh's
-                // budget ran out is not cached, so the next refresh tries again.
-                bodies[id] = rendered.highlightDeferred ? nil : (bodyKey, body)
-            }
-            return File(id: id, diff: diff, changeDigest: diff.changeDigest, body: body, bodyKey: bodyKey)
+            let extra = revealed[diff.path] ?? IndexSet()
+            // Expanded context counts towards the row limit, but a file that is being
+            // read must not turn into "Large diffs are not rendered" for it.
+            let force = input.forceLoaded.contains(diff.path) || !extra.isEmpty
+            let bodyKey = diff.digest + (force ? "|loaded" : "") + (extra.isEmpty ? "" : "|" + Self.describe(extra))
+            if let cached = rendered[id], cached.bodyKey == bodyKey { return cached }
+
+            let (old, new) = contents(diff, base: base, force: force)
+            let shown = old.map { diff.revealing(extra, old: $0) } ?? diff
+            let body = renderer.body(for: shown, old: old, new: new, forceLoad: force, budget: &budget)
+            let file = File(id: id, diff: diff, shown: shown, old: old,
+                            canExpandAll: DiffRenderer.canExpandAll(shown, old: old),
+                            changeDigest: diff.changeDigest, body: body.html, bodyKey: bodyKey)
+            // A body that missed out on highlighting only because this refresh's
+            // budget ran out is not cached, so the next refresh tries again.
+            rendered[id] = body.highlightDeferred ? nil : file
+            return file
         }
-        bodies = bodies.filter { live.contains($0.key) }
+        rendered = rendered.filter { live.contains($0.key) }
         return Output(base: base, head: head, files: files, notices: notices, signature: signature)
     }
 
-    private func render(_ diff: FileDiff, base: GitRunner.Base, force: Bool, budget: inout Int) -> DiffRenderer.Body {
+    private static func describe(_ lines: IndexSet) -> String {
+        lines.rangeView.map { "\($0.lowerBound)-\($0.upperBound)" }.joined(separator: ",")
+    }
+
+    private func contents(_ diff: FileDiff, base: GitRunner.Base, force: Bool) -> (old: String?, new: String?) {
         var old: String?
         var new: String?
         if renderer.wantsContents(diff, forceLoad: force) {
@@ -353,7 +443,7 @@ final class ReviewWorker {
                 new = try? String(contentsOf: git.root.appendingPathComponent(path), encoding: .utf8)
             }
         }
-        return renderer.body(for: diff, old: old, new: new, forceLoad: force, budget: &budget)
+        return (old, new)
     }
 
     /// Symlinks and submodules have a "content" that is a path or a commit id, not

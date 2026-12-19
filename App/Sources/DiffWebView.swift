@@ -123,6 +123,14 @@ struct DiffWebView: NSViewRepresentable {
                 if let key = model.setViewed(viewed, fileID: id) { pushedKeys[id] = key }
             case "load":
                 if let id = body["id"] as? String { model.loadFile(id) }
+            case "expand":
+                guard let id = body["id"] as? String, let start = body["start"] as? Int, let end = body["end"] as? Int,
+                      start >= 1, start <= end else { return }
+                model.expand(fileID: id, oldLines: start...end)
+            case "expandAll":
+                if let id = body["id"] as? String { model.expandAll(fileID: id) }
+            case "collapse":
+                if let id = body["id"] as? String { model.collapse(fileID: id) }
             case "comment":
                 guard let id = body["id"] as? String, let start = body["start"] as? Int, let end = body["end"] as? Int,
                       let side = (body["side"] as? String).flatMap(DiffSide.init(rawValue:)) else { return }

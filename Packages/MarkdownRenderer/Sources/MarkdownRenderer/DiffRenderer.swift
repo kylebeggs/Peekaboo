@@ -20,6 +20,18 @@ public final class DiffRenderer {
         public init() {}
     }
 
+    /// The header button that opens or closes a whole file's hidden context.
+    public enum ContextControl: String {
+        case none
+        case expand
+        case collapse
+    }
+
+    /// Lines one press of an expand button reveals; a gap no longer than this opens whole.
+    static let expandStep = 20
+    /// Longer files get no "Expand all": a table of that many rows makes the page crawl.
+    private static let expandAllLimit = 20_000
+
     public struct Body {
         public let html: String
         /// Highlighting was skipped only because the per-refresh budget ran out; a
@@ -57,11 +69,20 @@ public final class DiffRenderer {
         return forceLoad || !isDeferred(file)
     }
 
+    /// Whether a file should offer "Expand all": something is hidden, and showing all of
+    /// it is reasonable.
+    public static func canExpandAll(_ file: FileDiff, old: String?) -> Bool {
+        guard let old, !file.hunks.isEmpty else { return false }
+        let count = UnifiedDiff.fileLines(old).lines.count
+        return count <= expandAllLimit && file.gaps(oldLineCount: count).contains { !$0.isEmpty }
+    }
+
     // MARK: - File body
 
     /// The diff table (or a one-line note) for one file. `old` and `new` are the
-    /// complete file contents on each side, used only for syntax highlighting; pass nil
-    /// when a side does not exist or could not be read.
+    /// complete file contents on each side, used for syntax highlighting and (the old
+    /// one) to know how much context is hidden; pass nil when a side does not exist or
+    /// could not be read. Without `old` there are no expand buttons.
     public func body(for file: FileDiff, old: String?, new: String?, forceLoad: Bool, budget: inout Int) -> Body {
         if file.isBinary { return note("Binary file not shown.") }
         if file.hunks.isEmpty {
@@ -81,8 +102,10 @@ public final class DiffRenderer {
 
         var out = "<table class=\"split\"><colgroup><col class=\"cn\"><col><col class=\"cn\"><col></colgroup><tbody>"
         out.reserveCapacity(file.patchBytes * 4)
-        for hunk in file.hunks {
-            out += "<tr class=\"hunk\"><td class=\"n\"></td><td class=\"hh\" colspan=\"3\">"
+        let gaps = old.map { file.gaps(oldLineCount: UnifiedDiff.fileLines($0).lines.count) }
+        for (index, hunk) in file.hunks.enumerated() {
+            let buttons = gaps.map { Self.expandButtons($0[index], below: index > 0, above: true) } ?? ""
+            out += "<tr class=\"hunk\"><td class=\"ex\">\(buttons)</td><td class=\"hh\" colspan=\"3\">"
             out += "@@ -\(hunk.oldStart),\(hunk.oldCount) +\(hunk.newStart),\(hunk.newCount) @@"
             if !hunk.section.isEmpty { out += " " + escapeHTML(hunk.section) }
             out += "</td></tr>"
@@ -101,8 +124,31 @@ public final class DiffRenderer {
                 out += "</tr>"
             }
         }
+        if let rest = gaps?.last, !rest.isEmpty {
+            out += "<tr class=\"hunk\"><td class=\"ex\">\(Self.expandButtons(rest, below: true, above: false))</td>"
+            out += "<td class=\"hh\" colspan=\"3\"></td></tr>"
+        }
         out += "</tbody></table>"
         return Body(html: out, highlightDeferred: deferred)
+    }
+
+    /// The buttons that open `gap`: continuing down from the hunk above it, up from the
+    /// hunk below it, or all at once when it is short. Each names the old-side lines it
+    /// reveals, so the page only has to pass them back.
+    private static func expandButtons(_ gap: Range<Int>, below: Bool, above: Bool) -> String {
+        func button(_ lines: Range<Int>, _ arrow: String, _ title: String) -> String {
+            "<button type=\"button\" data-pkb-expand=\"\(lines.lowerBound)-\(lines.upperBound - 1)\" "
+                + "title=\"\(title)\" aria-label=\"\(title)\">\(arrow)</button>"
+        }
+        if gap.isEmpty { return "" }
+        // U+FE0E: the text form of the arrow, which is otherwise drawn as an emoji.
+        if gap.count <= expandStep {
+            return button(gap, "↕\u{FE0E}", gap.count == 1 ? "Show 1 hidden line" : "Show \(gap.count) hidden lines")
+        }
+        var out = ""
+        if below { out += button(gap.lowerBound..<(gap.lowerBound + expandStep), "↓", "Expand down") }
+        if above { out += button((gap.upperBound - expandStep)..<gap.upperBound, "↑", "Expand up") }
+        return out
     }
 
     private func note(_ html: String) -> Body {
@@ -210,9 +256,11 @@ public final class DiffRenderer {
 
     // MARK: - Page assembly
 
-    /// One file as a collapsible `<details>`: header (path, status, counts, Viewed)
+    /// One file as a collapsible `<details>`: header (path, status, counts, context, Viewed)
     /// plus `body`. A viewed file starts closed.
-    public static func fileHTML(_ file: FileDiff, id: String, body: String, viewed: Bool) -> String {
+    public static func fileHTML(
+        _ file: FileDiff, id: String, body: String, viewed: Bool, context: ContextControl = .none
+    ) -> String {
         var title = escapeHTML(file.path)
         if file.status == .renamed, let old = file.oldPath, let new = file.newPath {
             title = "\(escapeHTML(old)) → \(escapeHTML(new))"
@@ -226,9 +274,15 @@ public final class DiffRenderer {
             stat = "<span class=\"stat\"><span class=\"plus\">+\(file.additions)</span> "
                 + "<span class=\"minus\">−\(file.deletions)</span></span>"
         }
+        var control = ""
+        if context != .none {
+            let (label, title) = context == .expand
+                ? ("Expand all", "Show the whole file") : ("Collapse", "Hide the expanded lines")
+            control = "<button type=\"button\" class=\"ctx\" data-pkb-context=\"\(context.rawValue)\" title=\"\(title)\">\(label)</button>"
+        }
         return """
         <details class="file" id="\(escapeHTML(id))"\(viewed ? "" : " open")>\
-        <summary><span class="chev"></span><span class="path">\(title)</span>\(badges)\(stat)\
+        <summary><span class="chev"></span><span class="path">\(title)</span>\(badges)\(stat)\(control)\
         <label class="viewed"><input type="checkbox" data-pkb-viewed\(viewed ? " checked" : "")>Viewed</label>\
         </summary><div class="body">\(body)</div></details>
         """

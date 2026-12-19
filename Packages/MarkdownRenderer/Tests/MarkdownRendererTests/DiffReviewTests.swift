@@ -185,6 +185,84 @@ final class DiffReviewTests: XCTestCase {
         XCTAssertTrue(loaded.contains("data-l=\"2500\""), "Load diff renders every row")
     }
 
+    // MARK: - Expanding context
+
+    /// Two changes 30 lines apart. The first inserts two lines, so from there on the new
+    /// side runs two ahead of the old.
+    private func twoHunks() throws -> (file: FileDiff, old: [String], new: [String]) {
+        let old = (1...60).map { "line \($0)" }
+        var new = old
+        new[39] = "LINE 40"
+        new.insert(contentsOf: ["added a", "added b"], at: 10)
+        let diff = """
+        diff --git a/a.txt b/a.txt
+        index 1111111..2222222 100644
+        --- a/a.txt
+        +++ b/a.txt
+        @@ -8,6 +8,8 @@
+         line 8
+         line 9
+         line 10
+        +added a
+        +added b
+         line 11
+         line 12
+         line 13
+        @@ -37,7 +39,7 @@ section
+         line 37
+         line 38
+         line 39
+        -line 40
+        +LINE 40
+         line 41
+         line 42
+         line 43
+
+        """
+        return (try XCTUnwrap(UnifiedDiff.parse(diff).first), old, new)
+    }
+
+    func testRevealedLinesKeepBothSidesNumberedAndJoinHunks() throws {
+        let (file, old, new) = try twoHunks()
+        let text = old.joined(separator: "\n") // no newline at the end of the file
+        func check(_ shown: FileDiff, _ ranges: [[Int]], line: UInt = #line) {
+            XCTAssertEqual(shown.hunks.map { [$0.oldStart, $0.oldCount, $0.newStart, $0.newCount] }, ranges, line: line)
+            for (side, source) in [(DiffSide.old, old), (.new, new)] {
+                for shownLine in shown.lines(on: side) {
+                    XCTAssertEqual(shownLine.text, source[shownLine.number - 1], "\(side) line \(shownLine.number)", line: line)
+                }
+            }
+            XCTAssertEqual(shown.changeDigest, file.changeDigest, "expanding must not un-view a file", line: line)
+        }
+        // Down from the first hunk, up from the second: the gap narrows but stays.
+        check(file.revealing(IndexSet([14, 15, 36]), old: text), [[8, 8, 8, 10], [36, 8, 38, 8]])
+        // The whole gap: one hunk.
+        check(file.revealing(IndexSet(14...36), old: text), [[8, 36, 8, 38]])
+        // Everything, asked for past the end of the file.
+        let whole = file.revealing(IndexSet(1...1000), old: text)
+        check(whole, [[1, 60, 1, 62]])
+        XCTAssertEqual(whole.hunks[0].lines.filter(\.noNewline).map(\.text), ["line 60"])
+    }
+
+    func testCommentOnExpandedLineSurvivesCollapse() throws {
+        let (file, old, _) = try twoHunks()
+        let whole = file.revealing(IndexSet(1...60), old: old.joined(separator: "\n") + "\n")
+
+        let comment = try XCTUnwrap(DiffAnchors.anchor(in: whole, side: .new, start: 27, end: 27))
+        XCTAssertEqual(comment.quote, "line 25")
+        XCTAssertNil(DiffAnchors.resolve(comment, in: [file]), "the collapsed diff alone does not show it")
+        let found = try XCTUnwrap(DiffAnchors.resolve(comment, in: [file], full: { _ in whole }))
+        XCTAssertEqual([found.line, found.endLine], [27, 27])
+        XCTAssertEqual(found.hidden, IndexSet(22...28), "old-side lines to keep visible")
+
+        // A comment on a changed line that has since been rewritten. Its text also sits,
+        // in other surroundings, outside the hunks; that is not where it belongs.
+        let rewritten = CommentAnchor(
+            quote: "line 25", prefix: "line 37\nline 38\nline 39", suffix: "line 41\nline 42\nline 43",
+            location: CommentLocation(file: "a.txt", side: .new, line: 42, endLine: 42))
+        XCTAssertNil(DiffAnchors.resolve(rewritten, in: [file], full: { _ in whole }))
+    }
+
     // MARK: - Anchors
 
     /// A file as the diff shows it when wholly new: every line numbered on the new side.

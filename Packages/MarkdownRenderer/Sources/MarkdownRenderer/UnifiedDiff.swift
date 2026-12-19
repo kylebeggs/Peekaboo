@@ -33,6 +33,14 @@ public struct DiffHunk: Equatable {
     /// The text git prints after the closing `@@` (usually the enclosing function).
     public var section: String
     public var lines: [DiffLine]
+
+    // Git writes an empty range as the line *before* it (`-0,0` for a new file), so the
+    // first line a side covers is one further on when its count is zero.
+    var oldFirst: Int { oldCount == 0 ? oldStart + 1 : oldStart }
+    var newFirst: Int { newCount == 0 ? newStart + 1 : newStart }
+    /// One past the last line covered on each side.
+    var oldEnd: Int { oldFirst + oldCount }
+    var newEnd: Int { newFirst + newCount }
 }
 
 /// One file's changes, as parsed from `git diff` output.
@@ -97,6 +105,66 @@ public struct FileDiff: Equatable {
             }
         }
         return result
+    }
+
+    // MARK: - Expanding context
+
+    /// The old-side line ranges the hunks leave out: one before each hunk, then one
+    /// after the last. Always `hunks.count + 1` entries, empty where nothing is hidden.
+    func gaps(oldLineCount: Int) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        var next = 1
+        for hunk in hunks {
+            result.append(next..<max(next, hunk.oldFirst))
+            next = max(next, hunk.oldEnd)
+        }
+        result.append(next..<max(next, oldLineCount + 1))
+        return result
+    }
+
+    /// The same diff with more context: every line of `oldLines` that no hunk shows is
+    /// added, and hunks that then touch are joined. `old` is the complete old file.
+    ///
+    /// Lines are named and read on the old side because it stands still: the base is a
+    /// commit, while the new side is a working tree being edited, whose line numbers
+    /// shift and whose contents may have moved on since the diff was taken. Between
+    /// hunks the two sides are identical, so the old text serves for both.
+    public func revealing(_ oldLines: IndexSet, old: String) -> FileDiff {
+        guard !oldLines.isEmpty, !hunks.isEmpty else { return self }
+        let source = UnifiedDiff.fileLines(old)
+        var widened: [DiffHunk] = []
+        func append(_ hunk: DiffHunk) {
+            guard let last = widened.last, last.oldEnd == hunk.oldFirst, last.newEnd == hunk.newFirst else {
+                widened.append(hunk)
+                return
+            }
+            let oldCount = last.oldCount + hunk.oldCount, newCount = last.newCount + hunk.newCount
+            widened[widened.count - 1] = DiffHunk(
+                oldStart: oldCount == 0 ? last.oldStart : last.oldFirst, oldCount: oldCount,
+                newStart: newCount == 0 ? last.newStart : last.newFirst, newCount: newCount,
+                section: last.section.isEmpty ? hunk.section : last.section, lines: last.lines + hunk.lines)
+        }
+        for (index, gap) in gaps(oldLineCount: source.lines.count).enumerated() {
+            let offset = index < hunks.count
+                ? hunks[index].newFirst - hunks[index].oldFirst
+                : hunks[index - 1].newEnd - hunks[index - 1].oldEnd
+            // Clipped to the file: the gaps come from the hunk headers, `source` does not.
+            let wanted = oldLines.intersection(IndexSet(integersIn: gap.clamped(to: 1..<(source.lines.count + 1))))
+            for range in wanted.rangeView {
+                append(DiffHunk(
+                    oldStart: range.lowerBound, oldCount: range.count,
+                    newStart: range.lowerBound + offset, newCount: range.count, section: "",
+                    lines: range.map { number in
+                        DiffLine(kind: .context, oldNumber: number, newNumber: number + offset,
+                                 text: source.lines[number - 1],
+                                 noNewline: number == source.lines.count && !source.endsWithNewline)
+                    }))
+            }
+            if index < hunks.count { append(hunks[index]) }
+        }
+        var copy = self
+        copy.hunks = widened
+        return copy
     }
 }
 
