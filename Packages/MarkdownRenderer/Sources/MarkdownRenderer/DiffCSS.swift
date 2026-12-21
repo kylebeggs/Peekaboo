@@ -34,6 +34,14 @@ enum DiffCSS {
     #pkb-summary .count { font-weight: 600; }
     #pkb-summary .base { color: var(--fg-muted); }
     #pkb-summary .head { color: var(--fg); font-weight: 600; }
+    #pkb-summary button.ref {
+      margin: 0 -2px; padding: 1px 5px; border: 0; border-radius: 5px;
+      background: none; font: inherit; cursor: pointer;
+    }
+    #pkb-summary button.ref.against { color: inherit; }
+    #pkb-summary button.ref.head { font-weight: 600; }
+    #pkb-summary button.ref::after { content: " ▾"; color: var(--fg-muted); font-weight: 400; }
+    #pkb-summary button.ref:hover { background: var(--bg-muted); color: var(--fg); }
     #pkb-summary .notice, #pkb-summary .empty { margin-top: 8px; color: var(--fg-muted); }
     #pkb-summary .empty { padding: 48px 0; text-align: center; font-size: 15px; }
     #pkb-files { padding: 10px 16px 40px; }

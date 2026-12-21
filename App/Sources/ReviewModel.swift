@@ -37,6 +37,10 @@ final class ReviewModel: ObservableObject {
     @Published private(set) var markers: [Marker] = []
     @Published private(set) var base: GitRunner.Base?
     @Published private(set) var head: GitRunner.Head?
+    /// The branch shown in place of the working tree, without checking it out (a
+    /// *peek*); nil for the working tree. Held for the life of the window only, so a
+    /// review always reopens on the working tree.
+    @Published private(set) var shownHead: String?
     @Published private(set) var error: String?
     @Published private(set) var isRefreshing = false
 
@@ -55,6 +59,9 @@ final class ReviewModel: ObservableObject {
     /// Path → the `changeDigest` the file had when it was marked viewed. A file whose
     /// changes have moved on since no longer matches and shows as unviewed again.
     private var viewed: [String: String]
+    /// The same, for a peek. Never saved: a look at another branch must not cost the
+    /// working-tree review its marks, which `viewed.json` holds one set of.
+    private var peekViewed: [String: String] = [:]
     private var forceLoaded: Set<String> = []
     /// Path → the old-side lines the reader has revealed beyond the hunks. Old-side
     /// because the base stands still while the working tree is edited. Dropped when the
@@ -103,7 +110,7 @@ final class ReviewModel: ObservableObject {
         isRefreshing = true
         let input = ReviewWorker.Input(
             forceLoaded: forceLoaded, revealed: expanded.merging(pinned) { $0.union($1) },
-            revealedBase: base?.sha, previous: result?.signature)
+            revealedBase: base?.sha, previous: result?.signature, head: shownHead)
         worker.run(input) { [weak self] outcome in
             guard let self else { return }
             self.inFlight = false
@@ -125,21 +132,29 @@ final class ReviewModel: ObservableObject {
     }
 
     private func adopt(_ output: ReviewWorker.Output) {
+        // Only if it is still the selection: a run started before the reader picked
+        // something else must not undo the pick.
+        if let dropped = output.droppedHead, dropped == shownHead { shownHead = nil }
         if base?.sha != output.base.sha {
             expanded = [:]
             pinned = [:]
         }
+        if result?.peek?.ref != output.peek?.ref { peekViewed = [:] }
         result = output
         base = output.base
         head = output.head
-        store.setDiffContext(DiffContext(repo: root.path, base: output.base.ref, baseSHA: output.base.sha))
 
-        // Drop Viewed marks whose file changed or left the diff.
         let current = Dictionary(output.files.map { ($0.diff.path, $0.changeDigest) }, uniquingKeysWith: { first, _ in first })
-        let stillViewed = viewed.filter { current[$0.key] == $0.value }
-        if stillViewed != viewed {
-            viewed = stillViewed
-            saveViewed()
+        // The review file's header and `viewed.json` describe the working-tree review;
+        // a peek leaves both as they are.
+        if output.peek == nil {
+            store.setDiffContext(DiffContext(repo: root.path, base: output.base.ref, baseSHA: output.base.sha))
+            // Drop Viewed marks whose file changed or left the diff.
+            let stillViewed = viewed.filter { current[$0.key] == $0.value }
+            if stillViewed != viewed {
+                viewed = stillViewed
+                saveViewed()
+            }
         }
         forceLoaded.formIntersection(current.keys)
         expanded = expanded.filter { current[$0.key] != nil }
@@ -147,9 +162,14 @@ final class ReviewModel: ObservableObject {
         var notices: [String] = []
         if let notice = output.base.notice { notices.append(notice) }
         notices.append(contentsOf: output.notices)
+        if let peek = output.peek {
+            notices.append("Showing \(peek.ref) as committed, without checking it out. Comments made here are recorded against this branch.")
+        }
         let previous = Dictionary(uniqueKeysWithValues: (snapshot?.files ?? []).map { ($0.id, $0) })
         snapshot = Snapshot(
-            summary: DiffRenderer.summaryHTML(files: output.files.map(\.diff), base: output.base.label, head: output.head.label, notices: notices),
+            summary: DiffRenderer.summaryHTML(
+                files: output.files.map(\.diff), base: output.base.label, head: output.head.label,
+                notices: notices, refMenus: true),
             files: output.files.map { file in
                 let key = self.key(for: file)
                 // Reuse the assembled element when nothing about it changed: the
@@ -163,7 +183,7 @@ final class ReviewModel: ObservableObject {
     }
 
     private func isViewed(_ file: ReviewWorker.File) -> Bool {
-        viewed[file.diff.path] == file.changeDigest
+        (result?.peek == nil ? viewed : peekViewed)[file.diff.path] == file.changeDigest
     }
 
     private func key(for file: ReviewWorker.File) -> String {
@@ -182,8 +202,12 @@ final class ReviewModel: ObservableObject {
     /// current instead of replacing it with an identical one.
     func setViewed(_ viewedNow: Bool, fileID: String) -> String? {
         guard let file = result?.files.first(where: { $0.id == fileID }) else { return nil }
-        viewed[file.diff.path] = viewedNow ? file.changeDigest : nil
-        saveViewed()
+        if result?.peek == nil {
+            viewed[file.diff.path] = viewedNow ? file.changeDigest : nil
+            saveViewed()
+        } else {
+            peekViewed[file.diff.path] = viewedNow ? file.changeDigest : nil
+        }
         let key = key(for: file)
         if let index = snapshot?.files.firstIndex(where: { $0.id == fileID }) {
             snapshot?.files[index] = RenderedFile(id: fileID, key: key, html: DiffRenderer.fileHTML(
@@ -222,9 +246,54 @@ final class ReviewModel: ObservableObject {
 
     /// Starts a comment on lines `start...end` of one side of a file.
     func beginComment(fileID: String, side: DiffSide, start: Int, end: Int) {
-        guard let file = result?.files.first(where: { $0.id == fileID }),
-              let anchor = DiffAnchors.anchor(in: file.shown, side: side, start: start, end: end) else { return }
+        guard let result, let file = result.files.first(where: { $0.id == fileID }),
+              var anchor = DiffAnchors.anchor(in: file.shown, side: side, start: start, end: end) else { return }
+        // On a peek neither side is what the review file's header says, so the thread
+        // records the two commits itself.
+        if let peek = result.peek {
+            anchor.location?.comparison = Comparison(
+                head: peek.ref, headSHA: peek.sha, base: result.base.ref, baseSHA: result.base.sha)
+        }
         store.beginInlineComment(anchor)
+    }
+
+    // MARK: - Choosing what to compare
+
+    /// The base the request file names; empty for the default branch.
+    var requestedBase: String {
+        ReviewSession.base(from: (try? String(contentsOf: requestURL, encoding: .utf8)) ?? "")
+    }
+
+    /// Compares against `ref` from now on (empty: the default branch). The request file
+    /// is where the base lives, so this lasts exactly as `peekaboo diff <ref>` does.
+    func selectBase(_ ref: String) {
+        do {
+            // In place, as the shell's `printf > file` does it: the file is an open
+            // document, and replacing it by rename is a different event to the
+            // document system than its contents changing.
+            try Data((ref + "\n").utf8).write(to: requestURL)
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        refresh()
+    }
+
+    /// Shows `ref`'s commits in place of the working tree, or the working tree for nil.
+    func selectHead(_ ref: String?) {
+        guard ref != shownHead else { return }
+        shownHead = ref
+        refresh()
+    }
+
+    /// The repo's branches and the name of the one checked out, for the menus.
+    func branches(completion: @escaping @MainActor (GitRunner.Branches, _ checkedOut: String?) -> Void) {
+        let git = GitRunner(root: root)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let branches = git.branches()
+            let checkedOut = git.head().branch
+            DispatchQueue.main.async { completion(branches, checkedOut) }
+        }
     }
 
     // MARK: - Anchors
@@ -233,11 +302,19 @@ final class ReviewModel: ObservableObject {
     /// found get a marker in the page and a position for the sidebar's ordering; the
     /// rest are reported as outdated. An open thread on lines outside the hunks (made
     /// after expanding) pins them, which takes one more refresh to show.
+    ///
+    /// A thread is only looked for in the comparison it was made on, which is a matter
+    /// of branch *name*: the commits move as the branch is worked on, and the quote is
+    /// what finds the lines again. A thread made on a peek therefore also belongs to
+    /// the working tree once its branch is the one checked out, which is where the
+    /// reader meets it again after an agent has checked the branch out to fix it.
     private func resolveAnchors() {
-        guard let files = result?.files else { return }
+        guard let result else { return }
+        let files = result.files
         let diffs = files.map(\.diff)
         var located: [(marker: Marker, fileIndex: Int)] = []
         var outdated: [String] = []
+        var elsewhere: [String: String] = [:]
         var pins: [String: IndexSet] = [:]
         var whole: [Int: FileDiff] = [:]
         func full(_ index: Int) -> FileDiff? {
@@ -248,6 +325,11 @@ final class ReviewModel: ObservableObject {
             return diff
         }
         for thread in store.inlineThreads {
+            let made = thread.anchor?.location?.comparison?.head
+            guard made == result.peek?.ref || (result.peek == nil && made == result.head.branch) else {
+                elsewhere[thread.id] = made ?? "working tree"
+                continue
+            }
             guard let anchor = thread.anchor, let found = DiffAnchors.resolve(anchor, in: diffs, full: full) else {
                 outdated.append(thread.id)
                 continue
@@ -269,7 +351,7 @@ final class ReviewModel: ObservableObject {
         located.sort { ($0.fileIndex, $0.marker.start) < ($1.fileIndex, $1.marker.start) }
         let newMarkers = located.map(\.marker)
         if newMarkers != markers { markers = newMarkers }
-        store.setOutdated(outdated, order: newMarkers.map(\.thread))
+        store.setOutdated(outdated, order: newMarkers.map(\.thread), elsewhere: elsewhere)
         if pins != pinned {
             pinned = pins
             refresh()
@@ -307,6 +389,14 @@ final class ReviewWorker {
         let revealedBase: String?
         /// Signature of the last adopted output; a run that reproduces it reports "no change".
         let previous: String?
+        /// A branch to show in place of the working tree; nil for the working tree.
+        let head: String?
+    }
+
+    /// A branch shown without being checked out, and the commit it named at the time.
+    struct Peek: Equatable {
+        let ref: String
+        let sha: String
     }
 
     struct File {
@@ -330,7 +420,12 @@ final class ReviewWorker {
 
     struct Output {
         let base: GitRunner.Base
+        /// The new side: what is checked out, or the peeked branch.
         let head: GitRunner.Head
+        /// Nil when the new side is the working tree.
+        let peek: Peek?
+        /// The branch that was asked for and is gone; the working tree is shown instead.
+        let droppedHead: String?
         let files: [File]
         let notices: [String]
         let signature: String
@@ -363,12 +458,23 @@ final class ReviewWorker {
         // Re-read every time: `peekaboo diff <other-base>` rewrites the request file
         // while this window is open, and the next refresh should follow it.
         let requested = ReviewSession.base(from: (try? String(contentsOf: requestURL, encoding: .utf8)) ?? "")
-        let base = try git.resolveBase(requested)
-        let head = git.head()
-        let raw = try git.diff(against: base.sha)
-
         var notices: [String] = []
-        var untracked = try git.untrackedPaths()
+        var peek: Peek?
+        var droppedHead: String?
+        if let ref = input.head {
+            if let sha = git.commit(of: ref) {
+                peek = Peek(ref: ref, sha: sha)
+            } else {
+                droppedHead = ref
+                notices.append("“\(ref)” no longer exists; showing the working tree.")
+            }
+        }
+        let base = try git.resolveBase(requested, tip: peek?.sha ?? "HEAD")
+        let head = peek.map { GitRunner.Head(branch: $0.ref, sha: $0.sha) } ?? git.head()
+        let raw = try git.diff(against: base.sha, to: peek?.sha)
+
+        // Untracked files are part of the working tree, not of any commit.
+        var untracked = try peek == nil ? git.untrackedPaths() : []
         if untracked.count > Self.untrackedLimit {
             notices.append("\(untracked.count - Self.untrackedLimit) more untracked files are not shown.")
             untracked = Array(untracked.prefix(Self.untrackedLimit))
@@ -382,8 +488,11 @@ final class ReviewWorker {
 
         var hasher = SHA256()
         // The head is hashed too: committing or switching branches can leave the diff
-        // itself untouched, and the header would then keep naming the old commit.
-        hasher.update(data: Data((base.sha + "\n" + head.label + "\n" + raw).utf8))
+        // itself untouched, and the header would then keep naming the old commit. So is
+        // the base's name (two refs can share a merge-base) and whether this is a peek
+        // (a branch can hold exactly what the working tree does).
+        let shown = peek.map { "peek " + $0.ref + " " + $0.sha } ?? "tree"
+        hasher.update(data: Data([base.ref, base.sha, head.label, shown, raw].joined(separator: "\n").utf8))
         for diff in untrackedDiffs { hasher.update(data: Data(diff.digest.utf8)) }
         for path in input.forceLoaded.sorted() { hasher.update(data: Data(("!" + path).utf8)) }
         let revealed = input.revealedBase == base.sha ? input.revealed : [:]
@@ -413,7 +522,7 @@ final class ReviewWorker {
             let bodyKey = diff.digest + (force ? "|loaded" : "") + (extra.isEmpty ? "" : "|" + Self.describe(extra))
             if let cached = rendered[id], cached.bodyKey == bodyKey { return cached }
 
-            let (old, new) = contents(diff, base: base, force: force)
+            let (old, new) = contents(diff, base: base, tip: peek?.sha, force: force)
             let shown = old.map { diff.revealing(extra, old: $0) } ?? diff
             let body = renderer.body(for: shown, old: old, new: new, forceLoad: force, budget: &budget)
             let file = File(id: id, diff: diff, shown: shown, old: old,
@@ -425,14 +534,16 @@ final class ReviewWorker {
             return file
         }
         rendered = rendered.filter { live.contains($0.key) }
-        return Output(base: base, head: head, files: files, notices: notices, signature: signature)
+        return Output(base: base, head: head, peek: peek, droppedHead: droppedHead,
+                      files: files, notices: notices, signature: signature)
     }
 
     private static func describe(_ lines: IndexSet) -> String {
         lines.rangeView.map { "\($0.lowerBound)-\($0.upperBound)" }.joined(separator: ",")
     }
 
-    private func contents(_ diff: FileDiff, base: GitRunner.Base, force: Bool) -> (old: String?, new: String?) {
+    /// The new side comes from the commit `tip`, or from disk when there is none.
+    private func contents(_ diff: FileDiff, base: GitRunner.Base, tip: String?, force: Bool) -> (old: String?, new: String?) {
         var old: String?
         var new: String?
         if renderer.wantsContents(diff, forceLoad: force) {
@@ -440,7 +551,11 @@ final class ReviewWorker {
                 old = git.contents(of: path, at: base.sha)
             }
             if let path = diff.newPath, Self.isRegularFile(diff.newMode) {
-                new = try? String(contentsOf: git.root.appendingPathComponent(path), encoding: .utf8)
+                if let tip {
+                    new = git.contents(of: path, at: tip)
+                } else {
+                    new = try? String(contentsOf: git.root.appendingPathComponent(path), encoding: .utf8)
+                }
             }
         }
         return (old, new)

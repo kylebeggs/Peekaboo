@@ -137,8 +137,68 @@ struct DiffWebView: NSViewRepresentable {
                 model.beginComment(fileID: id, side: side, start: start, end: end)
             case "select":
                 if let thread = body["thread"] as? String { model.store.selectThread(thread) }
+            case "refs":
+                guard let which = body["which"] as? String, which == "head" || which == "base",
+                      let x = (body["x"] as? NSNumber)?.doubleValue,
+                      let y = (body["y"] as? NSNumber)?.doubleValue else { return }
+                showRefMenu(which, below: CGPoint(x: x, y: y))
             default:
                 break
+            }
+        }
+
+        // MARK: Branch menus
+
+        /// Pops the branch menu for one of the two refs in the summary. `point` is the
+        /// label's bottom-left corner in page coordinates.
+        private func showRefMenu(_ which: String, below point: CGPoint) {
+            model?.branches { [weak self] branches, checkedOut in
+                guard let self, let model = self.model, let webView = self.webView else { return }
+                let menu = NSMenu()
+                menu.autoenablesItems = false
+                let current: String?
+                var local = branches.local
+                if which == "base" {
+                    current = model.requestedBase
+                    menu.addItem(self.refItem("Default Branch", which, ref: "", checked: current == ""))
+                } else {
+                    current = model.shownHead
+                    // The working tree stands for the checked-out branch: listing that
+                    // branch too would offer the same thing minus the uncommitted work.
+                    local.removeAll { $0 == checkedOut }
+                    let title = "Working Tree" + (checkedOut.map { " (\($0))" } ?? "")
+                    menu.addItem(self.refItem(title, which, ref: "", checked: current == nil))
+                }
+                for (title, names) in [("Local", local), ("Remote", branches.remote)] where !names.isEmpty {
+                    menu.addItem(.separator())
+                    // A disabled item, not `sectionHeader(title:)`, which needs macOS 14.
+                    let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    header.isEnabled = false
+                    menu.addItem(header)
+                    for name in names {
+                        menu.addItem(self.refItem(name, which, ref: name, checked: name == current))
+                    }
+                }
+                let zoom = webView.pageZoom
+                let y = webView.isFlipped ? point.y * zoom : webView.bounds.height - point.y * zoom
+                menu.popUp(positioning: nil, at: NSPoint(x: point.x * zoom, y: y), in: webView)
+            }
+        }
+
+        private func refItem(_ title: String, _ which: String, ref: String, checked: Bool) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: #selector(pickRef(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = [which, ref]
+            item.state = checked ? .on : .off
+            return item
+        }
+
+        @objc private func pickRef(_ sender: NSMenuItem) {
+            guard let choice = sender.representedObject as? [String], choice.count == 2, let model else { return }
+            if choice[0] == "base" {
+                model.selectBase(choice[1])
+            } else {
+                model.selectHead(choice[1].isEmpty ? nil : choice[1])
             }
         }
 

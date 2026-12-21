@@ -44,7 +44,9 @@ public struct ReviewFile: Equatable {
 }
 
 /// What a repo diff review is a review *of*: recorded in the file so an agent reading
-/// it knows which commit the `old` side of every anchor refers to.
+/// it knows which commit the `old` side of an anchor refers to. The `new` side is the
+/// working tree. A thread made while looking at another branch does not fit that
+/// description and carries its own ``Comparison`` instead.
 public struct DiffContext: Equatable {
     public var repo: String
     /// The ref the user asked to compare against, e.g. `origin/main`.
@@ -67,12 +69,35 @@ public struct CommentLocation: Equatable {
     public var side: DiffSide
     public var line: Int
     public var endLine: Int
+    /// Nil for the usual case: the file's ``DiffContext`` against the working tree.
+    public var comparison: Comparison?
 
-    public init(file: String, side: DiffSide, line: Int, endLine: Int) {
+    public init(file: String, side: DiffSide, line: Int, endLine: Int, comparison: Comparison? = nil) {
         self.file = file
         self.side = side
         self.line = line
         self.endLine = endLine
+        self.comparison = comparison
+    }
+}
+
+/// The two commits a comment was made between, when the new side was a branch shown
+/// without being checked out rather than the working tree. It travels with the thread
+/// because neither side matches the file's ``DiffContext``: the new side is a commit,
+/// and the old side is where *that* branch left the base.
+public struct Comparison: Equatable {
+    /// The branch that was shown, e.g. `feature-x`. This is what says which view the
+    /// thread belongs to; the commits move on as the branch is worked on.
+    public var head: String
+    public var headSHA: String
+    public var base: String
+    public var baseSHA: String
+
+    public init(head: String, headSHA: String, base: String, baseSHA: String) {
+        self.head = head
+        self.headSHA = headSHA
+        self.base = base
+        self.baseSHA = baseSHA
     }
 }
 
@@ -169,6 +194,12 @@ extension ReviewFile {
                     out.append("side: \(location.side.rawValue)")
                     out.append("line: \(location.line)")
                     out.append("end_line: \(location.endLine)")
+                    if let comparison = location.comparison {
+                        out.append("head: \(Self.jsonScalar(comparison.head, escapingSlashes: false))")
+                        out.append("head_sha: \(Self.jsonScalar(comparison.headSHA, escapingSlashes: false))")
+                        out.append("base: \(Self.jsonScalar(comparison.base, escapingSlashes: false))")
+                        out.append("base_sha: \(Self.jsonScalar(comparison.baseSHA, escapingSlashes: false))")
+                    }
                 }
                 out.append("prefix: \(Self.jsonScalar(anchor.prefix))")
                 out.append("suffix: \(Self.jsonScalar(anchor.suffix))")
@@ -308,9 +339,13 @@ extension ReviewFile {
         // A location needs at least a file and a line; a missing end means one line.
         var location: CommentLocation?
         if let file = fields["file"]?.string, let line = fields["line"]?.int {
+            let comparison = fields["head"]?.string.map { head in
+                Comparison(head: head, headSHA: fields["head_sha"]?.string ?? "",
+                           base: fields["base"]?.string ?? "", baseSHA: fields["base_sha"]?.string ?? "")
+            }
             location = CommentLocation(
                 file: file, side: fields["side"]?.string.flatMap(DiffSide.init(rawValue:)) ?? .new,
-                line: line, endLine: max(line, fields["end_line"]?.int ?? line))
+                line: line, endLine: max(line, fields["end_line"]?.int ?? line), comparison: comparison)
         }
         return (fields["prefix"]?.string ?? "", fields["suffix"]?.string ?? "", location)
     }

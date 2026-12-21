@@ -56,7 +56,8 @@ struct CommentsSidebar: View {
             store: store,
             thread: thread,
             isSelected: store.selectedThreadID == thread.id,
-            isOutdated: store.outdatedIDs.contains(thread.id))
+            isOutdated: store.outdatedIDs.contains(thread.id),
+            elsewhere: store.elsewhere[thread.id])
             .id(thread.id)
     }
 
@@ -126,7 +127,7 @@ struct CommentsSidebar: View {
     }
 }
 
-// Cards hold the store without observing it: their inputs are the thread and the two flags,
+// Cards hold the store without observing it: their inputs are the thread and these flags,
 // so a store publish (selection, outdated set, document order) re-evaluates only the cards
 // whose inputs actually changed instead of every card in the sidebar.
 private struct ThreadCard: View {
@@ -134,6 +135,11 @@ private struct ThreadCard: View {
     let thread: CommentThread
     let isSelected: Bool
     let isOutdated: Bool
+    /// Where the thread lives when that is not the comparison on screen. Such a thread
+    /// has no place in the page either, so it is shown the way an outdated one is.
+    let elsewhere: String?
+
+    private var isUnplaced: Bool { isOutdated || elsewhere != nil }
 
     @State private var replyText = ""
     @State private var isExpanded = false
@@ -178,11 +184,13 @@ private struct ThreadCard: View {
                 .foregroundStyle(.secondary)
             if thread.status == .resolved {
                 Tag(text: "resolved", color: .green)
+            } else if let elsewhere, thread.kind == .inline {
+                Tag(text: elsewhere, color: .blue)
             } else if isOutdated && thread.kind == .inline {
                 Tag(text: "outdated", color: .orange)
             }
             Spacer()
-            if thread.kind == .inline && !isOutdated {
+            if thread.kind == .inline && !isUnplaced {
                 Button { store.scrollTo(thread.id) } label: {
                     Image(systemName: "scope")
                 }
@@ -199,7 +207,7 @@ private struct ThreadCard: View {
     @ViewBuilder private var quote: some View {
         if thread.kind == .inline, let anchor = thread.anchor {
             QuoteView(anchor: anchor, lineLimit: isCollapsed ? 1 : 3)
-                .opacity(isOutdated ? 0.5 : 1)
+                .opacity(isUnplaced ? 0.5 : 1)
         }
     }
 

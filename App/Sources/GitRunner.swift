@@ -47,8 +47,9 @@ struct GitRunner {
     /// Resolves the base for a review. `requested` is a ref, or empty for the default
     /// branch. The diff is taken from the merge-base rather than the ref itself, so it
     /// shows what this branch changed and not what the other branch did meanwhile —
-    /// the same thing a pull request shows.
-    func resolveBase(_ requested: String) throws -> Base {
+    /// the same thing a pull request shows. `tip` is the commit whose changes are being
+    /// reviewed: `HEAD`, or another branch shown without checking it out.
+    func resolveBase(_ requested: String, tip: String = "HEAD") throws -> Base {
         guard let head = try? text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) else {
             // No commits yet: everything is new relative to the empty tree.
             let empty = try text(["hash-object", "-t", "tree", "/dev/null"])
@@ -68,7 +69,7 @@ struct GitRunner {
         } else if !exists(ref) {
             throw Failure(message: "“\(ref)” is not a commit in this repository.")
         }
-        if let mergeBase = try? text(["merge-base", "HEAD", ref]) {
+        if let mergeBase = try? text(["merge-base", tip, ref]) {
             return Base(ref: ref, sha: mergeBase)
         }
         // Unrelated histories: there is no fork point, so compare with the ref itself.
@@ -82,15 +83,43 @@ struct GitRunner {
     }
 
     /// The unified diff from `base` to the working tree (so uncommitted work is
-    /// included). Every flag that user config could flip is pinned, because the parser
-    /// depends on the exact shape of the output.
-    func diff(against base: String) throws -> String {
+    /// included), or to the commit `tip` when one is given. Every flag that user config
+    /// could flip is pinned, because the parser depends on the exact shape of the output.
+    func diff(against base: String, to tip: String? = nil) throws -> String {
         let data = try run([
             "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
             "-M", "--full-index", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-U3",
-            base, "--",
-        ])
+            base,
+        ] + (tip.map { [$0] } ?? []) + ["--"])
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The commit `ref` names, or nil if it names none.
+    func commit(of ref: String) -> String? {
+        try? text(["rev-parse", "--verify", "--quiet", ref + "^{commit}"])
+    }
+
+    /// Branch names as git abbreviates them (`main`, `origin/main`), the most recently
+    /// committed first.
+    struct Branches: Equatable {
+        var local: [String] = []
+        var remote: [String] = []
+    }
+
+    func branches() -> Branches {
+        guard let data = try? run(["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads", "refs/remotes"]) else {
+            return Branches()
+        }
+        var branches = Branches()
+        for name in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            if name.hasPrefix("refs/heads/") {
+                branches.local.append(String(name.dropFirst("refs/heads/".count)))
+            } else if name.hasPrefix("refs/remotes/"), !name.hasSuffix("/HEAD") {
+                // `origin/HEAD` is a pointer at one of the others, not a branch.
+                branches.remote.append(String(name.dropFirst("refs/remotes/".count)))
+            }
+        }
+        return branches
     }
 
     /// Paths git neither tracks nor ignores. `git diff` never mentions these, yet a

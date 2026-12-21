@@ -13,9 +13,11 @@ import Foundation
 /// - **Comment targets**: a click in the line-number gutter, or a text selection
 ///   resolved to the lines it covers on one side.
 /// - **Markers** on commented lines, re-applied after every patch.
+/// - **Branch menus**: a click on either ref in the summary reports where the label
+///   is, and Swift pops a native menu there. The page never sees the branch list.
 ///
 /// Page → Swift messages go to the `pkbDiff` handler: `viewed`, `load`, `expand`,
-/// `expandAll`, `collapse`, `comment`, `select`.
+/// `expandAll`, `collapse`, `comment`, `select`, `refs`.
 enum DiffBridge {
     static let handlerName = "pkbDiff"
 
@@ -231,6 +233,12 @@ enum DiffBridge {
       document.addEventListener('click', function(event) {
         var target = event.target;
         if (!target.closest) { return; }
+        var ref = target.closest('button[data-pkb-ref]');
+        if (ref) {
+          var box = ref.getBoundingClientRect();
+          post({ type: 'refs', which: ref.getAttribute('data-pkb-ref'), x: box.left, y: box.bottom });
+          return;
+        }
         var load = target.closest('button[data-pkb-load]');
         if (load) {
           var file = fileOf(load);

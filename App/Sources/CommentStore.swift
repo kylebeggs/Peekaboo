@@ -17,6 +17,9 @@ final class CommentStore: ObservableObject {
     @Published var pending: PendingComment?
     @Published var selectedThreadID: String?
     @Published private(set) var outdatedIDs: Set<String> = []
+    /// Diff reviews only: thread id → where the thread lives (a branch name, or
+    /// "working tree"), for threads made on a comparison other than the one on screen.
+    @Published private(set) var elsewhere: [String: String] = [:]
     /// Inline thread id → its position in the rendered document, reported by the web
     /// view; drives top-to-bottom ordering of inline threads in the sidebar.
     @Published private(set) var inlineDocumentOrder: [String: Int] = [:]
@@ -148,9 +151,10 @@ final class CommentStore: ObservableObject {
 
     /// Called after every body swap; assigns only on change so an unchanged reload does
     /// not republish and rebuild every card in the sidebar.
-    func setOutdated(_ ids: [String], order: [String]) {
+    func setOutdated(_ ids: [String], order: [String], elsewhere: [String: String] = [:]) {
         let outdated = Set(ids)
         if outdated != outdatedIDs { outdatedIDs = outdated }
+        if elsewhere != self.elsewhere { self.elsewhere = elsewhere }
         let documentOrder = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         if documentOrder != inlineDocumentOrder { inlineDocumentOrder = documentOrder }
     }

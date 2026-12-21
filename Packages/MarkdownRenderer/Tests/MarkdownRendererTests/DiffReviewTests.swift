@@ -22,9 +22,23 @@ final class DiffReviewTests: XCTestCase {
                 CommentThread(
                     id: "d4e5f6", kind: .general, status: .resolved,
                     messages: [CommentMessage(speaker: "Claude", timestamp: "2026-11-24 10:15", body: "Done.")]),
+                // Made while looking at a branch that was not checked out: neither side
+                // is what the header says, so the thread names its own two commits.
+                CommentThread(
+                    id: "0718aa", kind: .inline,
+                    anchor: CommentAnchor(
+                        quote: "let x = 1", prefix: "", suffix: "",
+                        location: CommentLocation(
+                            file: "a.swift", side: .new, line: 3, endLine: 3,
+                            comparison: Comparison(head: "kyle/feature-x", headSHA: "9f2c41d07b", base: "origin/main", baseSHA: "77aa01c3e2"))),
+                    messages: [CommentMessage(speaker: "You", timestamp: "2026-12-21 09:00", body: "On the branch.")]),
             ])
         let text = review.serialize()
         XCTAssertEqual(ReviewFile.parse(text), review, "round-trip mismatch.\n--- serialized ---\n\(text)")
+        // The comparison keys belong to the one thread that has them, and its
+        // `base_sha` must not be read as (or leak into) the header's.
+        XCTAssertEqual(text.components(separatedBy: "head: \"kyle/feature-x\"").count, 2, text)
+        XCTAssertEqual(text.components(separatedBy: "\nbase_sha: ").count, 3, text)
 
         // A document sidecar written before diff reviews existed must come back out
         // byte for byte: the app rewrites the whole file on every save.

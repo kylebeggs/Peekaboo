@@ -289,17 +289,28 @@ public final class DiffRenderer {
     }
 
     /// The strip above the files: totals, what the diff is against, and any notices.
-    public static func summaryHTML(files: [FileDiff], base: String, head: String? = nil, notices: [String] = []) -> String {
+    /// With `refMenus`, the two refs are buttons the host turns into branch menus
+    /// (`data-pkb-ref` says which); otherwise they are plain text.
+    public static func summaryHTML(
+        files: [FileDiff], base: String, head: String? = nil, notices: [String] = [], refMenus: Bool = false
+    ) -> String {
         var out = ""
-        let on = head.map { "on <span class=\"head\">\(escapeHTML($0))</span> " } ?? ""
+        func ref(_ label: String, _ which: String) -> String {
+            let classes = which == "head" ? "head" : "against"
+            guard refMenus else {
+                return which == "head" ? "<span class=\"head\">\(escapeHTML(label))</span>" : escapeHTML(label)
+            }
+            return "<button type=\"button\" class=\"ref \(classes)\" data-pkb-ref=\"\(which)\">\(escapeHTML(label))</button>"
+        }
+        let on = head.map { "on \(ref($0, "head")) " } ?? ""
         if files.isEmpty {
-            out += "<div class=\"empty\">No changes \(on)against \(escapeHTML(base)).</div>"
+            out += "<div class=\"empty\">No changes \(on)against \(ref(base, "base")).</div>"
         } else {
             let additions = files.reduce(0) { $0 + $1.additions }
             let deletions = files.reduce(0) { $0 + $1.deletions }
             out += "<div class=\"line\"><span class=\"count\">\(files.count) file\(files.count == 1 ? "" : "s") changed</span>"
             out += "<span><span class=\"plus\">+\(additions)</span> <span class=\"minus\">−\(deletions)</span></span>"
-            out += "<span class=\"base\">\(on)against \(escapeHTML(base))</span></div>"
+            out += "<span class=\"base\">\(on)against \(ref(base, "base"))</span></div>"
         }
         for notice in notices {
             out += "<div class=\"notice\">\(escapeHTML(notice))</div>"
