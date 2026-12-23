@@ -4,133 +4,151 @@
 
 # Peekaboo
 
-A fast macOS Markdown viewer with native Quick Look previews.
+A fast macOS Markdown viewer with native Quick Look previews and local diff reviews.
 
-macOS doesn't render Markdown well out of the box: opening a `.md` file in an editor is heavy,
-and Finder's Quick Look just shows the raw text. Peekaboo fixes that. It renders Markdown the
-way you'd see it on GitHub — both as a real app window and as a Finder **Quick Look** preview
-(select a file and press space). Everything renders **fully offline**: the CSS, web fonts, math
-typesetting, and syntax-highlighting assets are all inlined into the generated HTML, so a
-preview never touches the network — which is what lets the sandboxed Quick Look extension work
-at all.
+macOS doesn't render Markdown well out of the box: opening a `.md` file in an editor is heavy, and Finder's Quick Look just shows the raw text. Peekaboo renders Markdown the way you'd see it on GitHub, both in a real app window and as a Finder **Quick Look** preview (select a file and press space). It works **offline**: the CSS, web fonts, math typesetting, and syntax highlighting are all built in. Only images a document itself links from the web need a connection.
 
 ## Install
 
-Requires macOS 13+, [Xcode](https://developer.apple.com/xcode/), and
-[`xcodegen`](https://github.com/yonaskolb/XcodeGen):
+There is no prebuilt download; you build it on your own Mac, which takes a minute or so. You need:
+
+- macOS 13 or later
+- The full [Xcode](https://developer.apple.com/xcode/) app, version 15 or later (the Command Line Tools alone are not enough). No Apple Developer account is needed: the app is signed locally.
+- [Homebrew](https://brew.sh), to install [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 
 ```bash
-brew install xcodegen   # one-time
+brew install xcodegen
 git clone https://github.com/kylebeggs/Peekaboo.git
-cd Peekaboo && ./Scripts/build.sh && ./Scripts/install.sh
+cd Peekaboo
+./Scripts/build.sh
+./Scripts/install.sh
 ```
 
-`build.sh` generates the Xcode project and builds a Release app (DerivedData → `/tmp/peekaboo-dd`).
-`install.sh` copies it to `/Applications`, registers the Quick Look extension (and flushes its
-cache), and installs the `peekaboo` command-line wrapper. Re-run both after pulling updates —
-`install.sh` is what makes new builds show up in the app and in Quick Look.
+`build.sh` generates the Xcode project and builds the app; the first run also downloads the Swift dependencies. `install.sh` copies the app to `/Applications` (replacing any earlier copy), registers the Quick Look extension, and installs the `peekaboo` command.
+
+To update, quit Peekaboo, run `git pull`, and run both scripts again.
+
+### Installing with Claude Code
+
+Clone the repo, start `claude` inside it, and paste:
+
+> Install Peekaboo on this Mac by following the Install section of README.md. Check the prerequisites first, and ask me before installing anything that is missing or running anything with sudo. Then go through "Verify the install" and tell me about any step I have to do by hand.
+
+### Verify the install
+
+```bash
+ls -d /Applications/Peekaboo.app                       # the app is installed
+pluginkit -m -i com.kylebeggs.Peekaboo.QuickLook       # prints a line once Quick Look has registered
+peekaboo README.md                                     # opens this file in the app
+```
+
+Then select a Markdown file in Finder and press space: it should appear rendered, not as raw text.
+
+### Make it the default Markdown app
+
+Peekaboo does not take over `.md` files on its own. To have double-click open them in it, select a `.md` file in Finder, choose **File > Get Info**, pick Peekaboo under **Open with**, and click **Change All…**.
+
+### Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `xcodebuild` says it requires Xcode | `sudo xcode-select -s /Applications/Xcode.app`, then `sudo xcodebuild -runFirstLaunch` |
+| The build fails with missing files or packages | Delete the build folder, `/tmp/peekaboo-dd` (macOS periodically clears old files out of `/tmp`), and build again |
+| Quick Look still shows raw text | Open Peekaboo once, then run `qlmanage -r && qlmanage -r cache`. If that doesn't help, check that Peekaboo is enabled under Quick Look in the Extensions section of System Settings, and that no other Markdown Quick Look extension is |
+| `peekaboo: command not found` | `install.sh` puts the command in `/opt/homebrew/bin` or `/usr/local/bin`, whichever is writable; make sure that folder is on your `PATH` |
+
+### Uninstall
+
+Quit Peekaboo, then delete `/Applications/Peekaboo.app` and the `peekaboo` command (`which peekaboo` shows where it is).
 
 ## Features
 
 - **GitHub-Flavored Markdown** — tables, task lists, strikethrough, autolinks, footnotes
 - **Math** via KaTeX — `$inline$`, `$$display$$`, and ` ```math ` fences, with a MathJax fallback
 - **GitHub alerts** (`> [!NOTE]`) and **Obsidian callouts** (including foldable ones)
-- **Syntax highlighting** for fenced code blocks; also renders whole source files (`.jl`, `.py`, …)
+- **Syntax highlighting** for fenced code blocks; also renders whole source files (`.py`, `.swift`, `.jl`, …)
 - **Obsidian-style wikilinks** — `[[Note]]`, `[[Note#Heading|alias]]`, `![[image]]`
 - **Emoji shortcodes**, **YAML front matter** rendered as a table, and **heading anchor links**
-- **Mermaid diagrams** (app only — see [Under the hood](#under-the-hood))
-- **Live reload** — edit in any editor and the preview updates in ~150 ms, preserving scroll position
-- **Source view** — toolbar toggle between the rendered page and the raw Markdown, plus one-click
-  copy of the source and a Show in Finder button
-- **Light / dark mode** following the system appearance
-- **Review-comment sidebar** for annotating documents
-- **Local diff review** — `peekaboo diff` shows a git repo's changes as a GitHub-style side-by-side
-  diff with per-file Viewed toggles and line comments (see [Reviewing a diff](#reviewing-a-diff))
-- **Self-contained output** — local images are inlined as data URIs
+- **Mermaid diagrams** (app only, not Quick Look)
+- **Live reload** — edit in any editor and the window updates on save, keeping your scroll position
+- **Built-in editor** — a toolbar toggle switches between the rendered page and the raw Markdown, which saves as you type
+- **Review comments** — select text to comment on it, in a sidebar beside the document
+- **Local diff review** — `peekaboo diff` shows a git repo's changes as a GitHub-style side-by-side diff (see [Reviewing a diff](#reviewing-a-diff))
+- **Light and dark mode**, following the system appearance
 
 ## Usage
 
-- **Open in the app** — double-click a Markdown file, or run `peekaboo file.md`
-  (a thin `open -a Peekaboo` wrapper).
-- **Quick Look** — select a Markdown file in Finder and press space.
-- **Live reload** — keep the Peekaboo window open while you edit in your editor of choice; the
-  preview refreshes on save.
-- **Supported extensions** — `md`, `markdown`, `mdown`, `mkd`, `mkdn`, plus source files like `.jl`.
+| To | Do this |
+| --- | --- |
+| Open a file | `peekaboo file.md`, or right-click it in Finder and choose **Open With > Peekaboo** |
+| Preview in Finder | Select the file and press space |
+| Review a repo's changes | `peekaboo diff` inside the repo, or **File > Review Repository…** (⇧⌘R) |
+| Zoom | ⌘+, ⌘−, and ⌘0 |
+| Use the full window width | ⌥⌘F |
+
+Markdown files are `.md`, `.markdown`, `.mdown`, `.mkd`, and `.mkdn`.
+
+Comments on a document are saved beside it in a hidden file, `.<name>.review.md`; the document itself is never changed by commenting.
 
 ## Reviewing a diff
 
-Run `peekaboo diff` inside a git repository (or use **File > Review Repository…**) to review its
-changes the way you would a pull request, without pushing anything:
+Run `peekaboo diff` inside a git repository to review its changes the way you would a pull request, without pushing anything:
 
-- **What it compares** — the point where your branch left the default branch, against the working
-  tree. Uncommitted edits and brand-new untracked files are included: it is what the PR would
-  contain if you committed right now. Pass a ref to compare against something else:
-  `peekaboo diff HEAD~3`.
-- **Side by side** — old on the left, new on the right, removed lines red and added lines green,
-  syntax-highlighted, with the changed part of each edited line marked.
-- **Expand context** — the arrows on each `@@` bar show 20 more lines above or below, and
-  **Expand all** in a file's header shows the whole file. **Collapse** puts it back; lines with an
-  open comment stay visible.
-- **Viewed** — tick a file's Viewed box to collapse it. If that file's changes later differ, it
-  un-views itself, as on GitHub.
-- **Comments** — click a line number, or select some code and press **Comment**. Threads appear in
-  the same sidebar documents use, grouped by file.
-- **Live** — the window follows the working tree, so edits made while it is open show up as they
-  are saved, without losing your place or your collapsed files.
+- **What it compares** — the point where your branch left the default branch, against the working tree. Uncommitted edits and new untracked files are included: it is what the PR would contain if you committed right now. Pass a ref to compare against something else: `peekaboo diff HEAD~3`.
+- **Switch branches** — click either branch name at the top to change the base, or to look at another branch's changes without checking it out.
+- **Expand context** — the arrows on each `@@` bar show 20 more lines above or below, and **Expand all** in a file's header shows the whole file. **Collapse** puts it back; lines with an open comment stay visible.
+- **Viewed** — tick a file's Viewed box to collapse it. If that file's changes later differ, it un-views itself, as on GitHub.
+- **Comments** — click a line number, or select some code and press **Comment**. Threads appear in the sidebar, grouped by file.
+- **Live** — the window follows the working tree, so edits show up as they are saved, without losing your place or your collapsed files.
 
-Comments are stored in `<repo>/.peekaboo/review.md`, a readable Markdown file meant to be handed to
-a coding agent: it reads the threads, changes the code, and replies in the same file, which the
-window picks up live. A comment stays attached to its lines as the code moves; if the commented
-line itself is rewritten, the thread is marked *outdated*. The `.peekaboo/` folder ignores itself,
-so it never shows up in `git status`.
+Comments are stored in `<repo>/.peekaboo/review.md`. A comment stays attached to its lines as the code moves; if the commented line itself is rewritten, the thread is marked *outdated*. The `.peekaboo/` folder ignores itself, so it never shows up in `git status`.
+
+### Handing comments to Claude Code
+
+The comment files are plain Markdown meant to be read and answered by a coding agent. The `peekaboo-review` skill in this repo teaches Claude Code the format. To install it for all your projects, run this from the Peekaboo folder:
+
+```bash
+mkdir -p ~/.claude/skills
+cp -R Skills/peekaboo-review ~/.claude/skills/
+```
+
+Then leave comments in Peekaboo and run `/peekaboo-review` in Claude Code, or just ask it to address your review comments. It makes the changes and replies in the same threads, which the open window picks up live.
 
 ## Under the hood
 
-Peekaboo is three layers, with the dependency flowing downward:
+- **`App/`** — the SwiftUI app: a `WKWebView` displays the rendered HTML and a file watcher drives live reload. Diff reviews shell out to `git` for the diff itself.
+- **`QuickLook/`** — the sandboxed, read-only Quick Look extension. Its pages contain no JavaScript, which is why Mermaid diagrams appear only in the app.
+- **`Packages/MarkdownRenderer/`** — the rendering engine both share: a UI-free Swift package that turns Markdown into one self-contained HTML document.
 
-- **`App/`** — the SwiftUI app: `DocumentGroup` opens files, a `WKWebView` displays the rendered
-  HTML, and a `FileWatcher` drives live reload. A second document scene hosts diff reviews, which
-  shell out to `git` for the diff itself.
-- **`QuickLook/`** — the sandboxed, read-only Quick Look extension. It runs **without JavaScript**.
-- **`Packages/MarkdownRenderer/`** — the shared rendering engine both layers call into. It's a
-  UI-free, fully testable Swift package that turns Markdown into a single self-contained HTML
-  document. It also builds a `markdown-render-cli` executable for rendering from the command line.
-
-Two consequences worth knowing:
-
-- JavaScript-only features (Mermaid) render in the app but not in Quick Look, since the extension
-  has no JS engine.
-- Documents over 2 MB skip math and syntax highlighting to stay within Quick Look's memory budget.
-
-> **Note:** `Peekaboo.xcodeproj` is generated by XcodeGen from `project.yml` — don't edit the
-> `.xcodeproj` by hand. Change `project.yml` and re-run `xcodegen generate` (`build.sh` does this).
+Documents over 2 MB skip math and syntax highlighting to stay within Quick Look's memory budget.
 
 ## Development
 
-Tests live in the Swift package, not an Xcode test target:
+`Peekaboo.xcodeproj` is generated from `project.yml` by XcodeGen, so change `project.yml` rather than the project. [`CLAUDE.md`](CLAUDE.md) covers the architecture and the constraints worth knowing before changing anything; Claude Code reads it automatically.
+
+Tests live in the Swift package:
 
 ```bash
 cd Packages/MarkdownRenderer
 swift test                                          # all tests
 swift test --filter MarkdownRendererTests/testTable # a single test
+swift run markdown-render-cli file.md > out.html    # render a file to HTML
 ```
 
-Render a file straight to HTML from the command line:
-
-```bash
-markdown-render-cli file.md > out.html
-```
-
-Regenerating the app icons (`Scripts/make-icons.sh`) additionally needs `rsvg-convert`
-(`brew install librsvg`).
-
-## Project layout
+If the checkout is in iCloud Drive or another synced folder, add `--scratch-path /tmp/peekaboo-spm` to the `swift` commands so build products stay out of it.
 
 ```
-App/                      SwiftUI app
-QuickLook/                Quick Look extension
-Packages/MarkdownRenderer/  shared rendering engine + markdown-render-cli
-Scripts/                  build.sh, install.sh, the peekaboo CLI, make-icons.sh
-Design/                   source SVG art for the icons
-project.yml               XcodeGen project spec (source of truth for the Xcode project)
+App/                        SwiftUI app
+QuickLook/                  Quick Look extension
+Packages/MarkdownRenderer/  shared rendering engine and markdown-render-cli
+Scripts/                    build.sh, install.sh, the peekaboo command, make-icons.sh
+Skills/                     Claude Code skill for answering review comments
+Design/                     source SVG art for the icons
+project.yml                 XcodeGen project spec
 ```
+
+Regenerating the icons with `Scripts/make-icons.sh` also needs `rsvg-convert` (`brew install librsvg`).
+
+## License
+
+Peekaboo is released under the [MIT License](LICENSE). It builds on KaTeX, highlight.js, Mermaid, github-markdown-css, gemoji, Octicons, swift-cmark, MathJaxSwift, and Yams. Their licenses are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
