@@ -4,9 +4,67 @@
 
 # Peekaboo
 
-A fast macOS Markdown viewer with native Quick Look previews and local diff reviews.
+**Read Markdown, comment on it inline, and review your local git changes like a pull request, all in one native macOS app.**
 
-macOS doesn't render Markdown well out of the box: opening a `.md` file in an editor is heavy, and Finder's Quick Look just shows the raw text. Peekaboo renders Markdown the way you'd see it on GitHub, both in a real app window and as a Finder **Quick Look** preview (select a file and press space). It works **offline**: the CSS, web fonts, math typesetting, and syntax highlighting are all built in. Only images a document itself links from the web need a connection.
+- 📖 **[Markdown viewer](#read-markdown)** — GitHub-style rendering with math, diagrams, and live reload, plus Finder Quick Look previews
+- 💬 **[Inline comments on documents](#comment-on-documents)** — select any text and start a thread on it
+- 🔍 **[Local repo reviews](#review-a-repos-changes)** — a side-by-side diff of your branch and uncommitted work, with comments on any line, before you push anything
+- 🤖 **[Built for coding agents](#hand-comments-to-claude-code)** — comments are plain Markdown files that Claude Code can read, act on, and reply to while you watch
+
+```bash
+peekaboo notes.md    # read and comment on a document
+peekaboo diff        # review the current repo's changes
+```
+
+Everything stays on your Mac: no account, no server, and rendering works offline. Only images a document itself links from the web need a connection.
+
+## What it does
+
+### Read Markdown
+
+Peekaboo renders Markdown the way you'd see it on GitHub, in a real app window or straight from Finder: select a file and press space.
+
+- **GitHub-Flavored Markdown** — tables, task lists, strikethrough, autolinks, footnotes, alerts (`> [!NOTE]`), emoji shortcodes, and heading links
+- **Math** via KaTeX — `$inline$`, `$$display$$`, and ` ```math ` fences, with a MathJax fallback
+- **Mermaid diagrams** (app only, not Quick Look)
+- **Syntax highlighting** for fenced code blocks and whole source files (`.py`, `.swift`, `.jl`, …)
+- **Obsidian extras** — wikilinks (`[[Note]]`, `[[Note#Heading|alias]]`, `![[image]]`), foldable callouts, and YAML front matter shown as a table
+- **Live reload** — edit in any editor and the window updates on save, keeping your scroll position
+- **Built-in editor** — a toolbar toggle switches between the rendered page and the raw Markdown, which saves as you type
+- **Light and dark mode**, following the system appearance
+
+### Comment on documents
+
+- **Inline comments** — select text in the rendered page and click **Comment**. The passage is highlighted, and the thread appears in a sidebar beside it.
+- **General comments** — for feedback on the document as a whole.
+- **Threads** — reply, edit, resolve, reopen, or jump from a comment to the text it is about.
+- **Comments follow the text** — they stay attached as the document changes around them, and are marked *outdated* if the quoted text itself changes.
+
+Commenting never changes the document. Threads are saved beside it in a hidden file, `.<name>.review.md`.
+
+### Review a repo's changes
+
+Run `peekaboo diff` inside a git repository to review its changes the way you would a pull request, without pushing anything:
+
+- **What it compares** — the point where your branch left the default branch, against the working tree. Uncommitted edits and new untracked files are included: it is what the PR would contain if you committed right now. Pass a ref to compare against something else: `peekaboo diff HEAD~3`.
+- **Switch branches** — click either branch name at the top to change the base, or to look at another branch's changes without checking it out.
+- **Expand context** — the arrows on each `@@` bar show 20 more lines above or below, and **Expand all** in a file's header shows the whole file. **Collapse** puts it back; lines with an open comment stay visible.
+- **Viewed** — tick a file's Viewed box to collapse it. If that file's changes later differ, it un-views itself, as on GitHub.
+- **Comments** — click a line number, or select some code and press **Comment**. Threads appear in the sidebar, grouped by file.
+- **Live** — the window follows the working tree, so edits show up as they are saved, without losing your place or your collapsed files.
+
+Comments are stored in `<repo>/.peekaboo/review.md`. A comment stays attached to its lines as the code moves; if the commented line itself is rewritten, the thread is marked *outdated*. The `.peekaboo/` folder ignores itself, so it never shows up in `git status`.
+
+### Hand comments to Claude Code
+
+Comments on documents and on diffs are both saved as plain Markdown, meant to be read and answered by a coding agent. Leave your comments in Peekaboo, then run `/peekaboo-review` in Claude Code or just ask it to address them. On a diff it changes the code; on a document it leaves the text alone unless you ask for edits. Either way it can reply in the same threads, and the open window picks that up live.
+
+The `peekaboo-review` skill in this repo teaches Claude Code the format. To install it for all your projects, run this from the Peekaboo folder:
+
+```bash
+mkdir -p ~/.claude/skills
+cp -R Skills/peekaboo-review ~/.claude/skills/
+```
 
 ## Install
 
@@ -61,58 +119,19 @@ Peekaboo does not take over `.md` files on its own. To have double-click open th
 
 Quit Peekaboo, then delete `/Applications/Peekaboo.app` and the `peekaboo` command (`which peekaboo` shows where it is).
 
-## Features
-
-- **GitHub-Flavored Markdown** — tables, task lists, strikethrough, autolinks, footnotes
-- **Math** via KaTeX — `$inline$`, `$$display$$`, and ` ```math ` fences, with a MathJax fallback
-- **GitHub alerts** (`> [!NOTE]`) and **Obsidian callouts** (including foldable ones)
-- **Syntax highlighting** for fenced code blocks; also renders whole source files (`.py`, `.swift`, `.jl`, …)
-- **Obsidian-style wikilinks** — `[[Note]]`, `[[Note#Heading|alias]]`, `![[image]]`
-- **Emoji shortcodes**, **YAML front matter** rendered as a table, and **heading anchor links**
-- **Mermaid diagrams** (app only, not Quick Look)
-- **Live reload** — edit in any editor and the window updates on save, keeping your scroll position
-- **Built-in editor** — a toolbar toggle switches between the rendered page and the raw Markdown, which saves as you type
-- **Review comments** — select text to comment on it, in a sidebar beside the document
-- **Local diff review** — `peekaboo diff` shows a git repo's changes as a GitHub-style side-by-side diff (see [Reviewing a diff](#reviewing-a-diff))
-- **Light and dark mode**, following the system appearance
-
 ## Usage
 
 | To | Do this |
 | --- | --- |
 | Open a file | `peekaboo file.md`, or right-click it in Finder and choose **Open With > Peekaboo** |
+| Comment on a document | Select text and click **Comment** |
 | Preview in Finder | Select the file and press space |
 | Review a repo's changes | `peekaboo diff` inside the repo, or **File > Review Repository…** (⇧⌘R) |
+| Comment on a diff | Click a line number, or select code and click **Comment** |
 | Zoom | ⌘+, ⌘−, and ⌘0 |
 | Use the full window width | ⌥⌘F |
 
 Markdown files are `.md`, `.markdown`, `.mdown`, `.mkd`, and `.mkdn`.
-
-Comments on a document are saved beside it in a hidden file, `.<name>.review.md`; the document itself is never changed by commenting.
-
-## Reviewing a diff
-
-Run `peekaboo diff` inside a git repository to review its changes the way you would a pull request, without pushing anything:
-
-- **What it compares** — the point where your branch left the default branch, against the working tree. Uncommitted edits and new untracked files are included: it is what the PR would contain if you committed right now. Pass a ref to compare against something else: `peekaboo diff HEAD~3`.
-- **Switch branches** — click either branch name at the top to change the base, or to look at another branch's changes without checking it out.
-- **Expand context** — the arrows on each `@@` bar show 20 more lines above or below, and **Expand all** in a file's header shows the whole file. **Collapse** puts it back; lines with an open comment stay visible.
-- **Viewed** — tick a file's Viewed box to collapse it. If that file's changes later differ, it un-views itself, as on GitHub.
-- **Comments** — click a line number, or select some code and press **Comment**. Threads appear in the sidebar, grouped by file.
-- **Live** — the window follows the working tree, so edits show up as they are saved, without losing your place or your collapsed files.
-
-Comments are stored in `<repo>/.peekaboo/review.md`. A comment stays attached to its lines as the code moves; if the commented line itself is rewritten, the thread is marked *outdated*. The `.peekaboo/` folder ignores itself, so it never shows up in `git status`.
-
-### Handing comments to Claude Code
-
-The comment files are plain Markdown meant to be read and answered by a coding agent. The `peekaboo-review` skill in this repo teaches Claude Code the format. To install it for all your projects, run this from the Peekaboo folder:
-
-```bash
-mkdir -p ~/.claude/skills
-cp -R Skills/peekaboo-review ~/.claude/skills/
-```
-
-Then leave comments in Peekaboo and run `/peekaboo-review` in Claude Code, or just ask it to address your review comments. It makes the changes and replies in the same threads, which the open window picks up live.
 
 ## Under the hood
 
