@@ -72,6 +72,7 @@ final class CommentRenderCache {
         <html>
         <head>
         <meta charset="utf-8">
+        \(RenderedDocument.scriptPolicy)
         <style>
         \(document.css)
         body { margin: 0; background: transparent; overflow: hidden; }

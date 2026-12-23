@@ -34,12 +34,18 @@ public struct RenderedDocument {
     public let css: String
     public let title: String
 
+    /// Blocks scripts that a document carries in its raw HTML. Scripts the app injects
+    /// through WebKit (Mermaid, the comment bridge) are not subject to it.
+    public static let scriptPolicy =
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">"
+
     public var html: String {
         """
         <!doctype html>
         <html>
         <head>
         <meta charset="utf-8">
+        \(Self.scriptPolicy)
         <title>\(escapeHTML(title))</title>
         <style id="peekaboo-style">
         \(css)
