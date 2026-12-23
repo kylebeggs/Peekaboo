@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Build products land in /tmp (outside the iCloud-synced repo); install to /Applications
-# and re-register the Quick Look extension.
+# Copies the app built by build.sh to /Applications, re-registers the Quick Look
+# extension, and installs the `peekaboo` command.
 set -euo pipefail
 
 APP="/tmp/peekaboo-dd/Build/Products/Release/Peekaboo.app"
