@@ -80,8 +80,8 @@ struct DocumentView: View {
                 .padding()
             } else {
                 // One structural position for the web view whether or not the sidebar is
-                // shown: a separate branch per layout gave it a new identity on every
-                // toggle, which rebuilt the WKWebView and reloaded the page from scratch.
+                // shown: a separate branch per layout would give it a new identity on every
+                // toggle, rebuilding the WKWebView and reloading the page from scratch.
                 GeometryReader { geo in
                     let available = geo.size.width - dividerWidth
                     let sidebarShown = commentsEnabled && showComments
@@ -98,8 +98,8 @@ struct DocumentView: View {
                 }
             }
         }
-        // A GeometryReader has no intrinsic minimum, so the floor the fixed-width WebView
-        // used to propagate up through the HStack has to be stated explicitly.
+        // A GeometryReader has no intrinsic minimum and passes none up from the panes
+        // inside it, so the window's floor has to be stated explicitly.
         .frame(minWidth: commentsEnabled && showComments ? minSplitWidth : 480, minHeight: 320)
         .toolbar {
             if let fileURL {

@@ -47,9 +47,8 @@ struct WebView: NSViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "pkbComment")
     }
 
-    /// The Mermaid init hook, re-invoked after live-reload body swaps. JavaScript is
-    /// enabled in the app web view solely for this. The 3.3 MB library itself is not a
-    /// user script: it is evaluated on demand (`needMermaid`) the first time a page
+    /// The Mermaid init hook, re-invoked after live-reload body swaps. The 3.3 MB library
+    /// itself is not a user script: it is evaluated on demand (`needMermaid`) the first time a page
     /// actually contains a diagram, so windows without one never parse or hold it.
     private static let renderHook = """
     window.__peekabooRender = function() {
@@ -126,9 +125,7 @@ struct WebView: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             lastAnchorsJSON = nil // page reloaded; force a re-push
             mermaidRequested = false
-            // Showing or hiding the comments sidebar moves the WebView between two branches of
-            // DocumentView's Group, which can rebuild the web view and reload from scratch. The
-            // fresh page has no class on it, whatever the coordinator last pushed.
+            // A freshly loaded page has no class on it, whatever the coordinator last pushed.
             appliedFullWidth = nil
             applyWidth(in: webView)
             syncAnchors()
@@ -186,7 +183,7 @@ struct WebView: NSViewRepresentable {
             // base64 KaTeX fonts, ~400 KB); re-assigning it makes WebKit re-parse the
             // sheet and re-decode every font, so it is left alone when unchanged.
             // Plain `evaluateJavaScript` with the payload as a string literal, not
-            // `callAsyncJavaScript(arguments:)`: the argument path leaked ~8 MB of mapped
+            // `callAsyncJavaScript(arguments:)`: the argument path leaks ~8 MB of mapped
             // memory in this process per multi-megabyte reload.
             var script = ""
             if document.css != lastCSS {

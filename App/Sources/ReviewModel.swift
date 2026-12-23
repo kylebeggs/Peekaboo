@@ -42,7 +42,6 @@ final class ReviewModel: ObservableObject {
     /// review always reopens on the working tree.
     @Published private(set) var shownHead: String?
     @Published private(set) var error: String?
-    @Published private(set) var isRefreshing = false
 
     let root: URL
     let store: CommentStore
@@ -107,14 +106,12 @@ final class ReviewModel: ObservableObject {
             return
         }
         inFlight = true
-        isRefreshing = true
         let input = ReviewWorker.Input(
             forceLoaded: forceLoaded, revealed: expanded.merging(pinned) { $0.union($1) },
             revealedBase: base?.sha, previous: result?.signature, head: shownHead)
         worker.run(input) { [weak self] outcome in
             guard let self else { return }
             self.inFlight = false
-            self.isRefreshing = false
             switch outcome {
             case .failure(let failure):
                 self.error = failure.localizedDescription

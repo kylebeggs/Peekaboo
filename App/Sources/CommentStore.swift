@@ -10,8 +10,8 @@ struct PendingComment: Equatable {
 /// Owns the comment threads for one window and persists them to its review file: the
 /// `.<doc>.review.md` sidecar (a hidden dot-file) for a document, or
 /// `<repo>/.peekaboo/review.md` for a repo diff review. The same file is human- and
-/// agent-readable, so it doubles as the artifact handed to Claude. It is watched so
-/// replies an agent appends show up live.
+/// agent-readable, so it doubles as the artifact handed to a coding agent. It is watched
+/// so replies an agent appends show up live.
 final class CommentStore: ObservableObject {
     @Published private(set) var threads: [CommentThread] = []
     @Published var pending: PendingComment?
@@ -182,8 +182,8 @@ final class CommentStore: ObservableObject {
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
         } catch {
-            // A failed write leaves in-memory state intact; surfacing it via the
-            // sidebar is out of scope, but we must not crash the viewer.
+            // The change stays on screen but unsaved: the next reload from disk
+            // replaces it.
             lastWrittenText = nil
             return
         }

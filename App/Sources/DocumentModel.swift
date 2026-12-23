@@ -5,9 +5,9 @@ import MarkdownRenderer
 /// Owns one open document: its edit buffer, disk sync (autosave and live reload), and
 /// rendering. A reference type held as `@StateObject`, not view state: the watcher and
 /// render callbacks capture it weakly, so a closed window releases everything with it.
-/// (A `FileWatcher` closure that captured the `DocumentView` struct held its `@State`
-/// boxes, which held the watcher — a cycle that kept closed documents watching,
-/// re-rendering, and pinning their window.)
+/// (A `FileWatcher` closure must not capture the `DocumentView` struct: that holds its
+/// `@State` boxes, which would hold the watcher — a cycle that keeps closed documents
+/// watching, re-rendering, and pinning their window.)
 @MainActor
 final class DocumentModel: ObservableObject {
     @Published var sourceText: String
@@ -127,8 +127,8 @@ final class DocumentModel: ObservableObject {
 /// runs at a time, and a request arriving while one is in flight replaces any earlier
 /// waiting request rather than queueing behind it. Work runs on a dedicated queue rather
 /// than a detached `Task`, so a slow render (KaTeX, 1s+ on math-heavy notes) never parks a
-/// cooperative-pool thread — with several windows reloading at once that starved every
-/// other `await` in the app.
+/// cooperative-pool thread — with several windows reloading at once that would starve
+/// every other `await` in the app.
 @MainActor
 final class RenderCoordinator {
     typealias Completion = (Result<RenderedDocument, Error>) -> Void
@@ -157,12 +157,12 @@ final class RenderCoordinator {
 
     private func start(_ request: Request) {
         inFlight = true
-        Self.queue.async {
+        Self.queue.async { [weak self] in
             // Foundation and JavaScriptCore temporaries (regex matches, substrings, every
             // JSValue) are autoreleased; measured at ~10 MB per render of a math-heavy
             // note, and a dispatch worker only drains them once it goes idle.
             let result = autoreleasepool { Self.perform(request) }
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 request.completion(result)
                 guard let self else { return }
                 self.inFlight = false

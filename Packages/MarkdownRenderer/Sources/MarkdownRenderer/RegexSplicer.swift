@@ -6,7 +6,7 @@ import Foundation
 /// Passes must never splice with `String.replaceSubrange` in a loop: each splice
 /// invalidates the string's UTF-16 breadcrumbs, and the next `Range(NSRange, in:)`
 /// rebuilds them by scanning the whole string. On a KaTeX-rendered body (non-ASCII,
-/// megabytes) that was ~1 s per render with a few hundred headings; a forward
+/// megabytes) that costs ~1 s per render with a few hundred headings; a forward
 /// pass over the immutable `NSString` is linear.
 enum RegexSplicer {
     static func replacingMatches(

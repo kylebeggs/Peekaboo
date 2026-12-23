@@ -15,6 +15,8 @@ struct MarkdownFile: FileDocument {
         text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
     }
 
+    // Never written through the document system: `DocumentModel` saves to disk directly,
+    // so an NSDocument save would work from a stale snapshot.
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         throw CocoaError(.fileWriteNoPermission)
     }
