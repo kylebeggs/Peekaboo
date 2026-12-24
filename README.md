@@ -123,6 +123,7 @@ Quit Peekaboo, then delete `/Applications/Peekaboo.app` and the `peekaboo` comma
 
 | To | Do this |
 | --- | --- |
+| Get to the start window | Open Peekaboo on its own, or **Window > Welcome to Peekaboo** (⇧⌘1); it offers **Open File…** and **Review Repository…** |
 | Open a file | `peekaboo file.md`, or right-click it in Finder and choose **Open With > Peekaboo** |
 | Comment on a document | Select text and click **Comment** |
 | Preview in Finder | Select the file and press space |

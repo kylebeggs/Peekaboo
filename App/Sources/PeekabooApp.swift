@@ -7,11 +7,17 @@ enum Zoom {
 
 @main
 struct PeekabooApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage("pageZoom") private var pageZoom = 1.0
     // Published by whichever DocumentView currently has focus; nil when no document window does.
     @FocusedValue(\.fullWidth) private var fullWidth: Binding<Bool>?
     @FocusedValue(\.saveDocument) private var saveDocument: SaveDocumentAction?
     @FocusedValue(\.refreshReview) private var refreshReview: RefreshReviewAction?
+
+    init() {
+        // Without this a bare launch puts up the system Open panel over the start window.
+        UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": false])
+    }
 
     var body: some Scene {
         DocumentGroup(viewing: MarkdownFile.self) { configuration in
@@ -33,6 +39,10 @@ struct PeekabooApp: App {
             CommandGroup(after: .newItem) {
                 Button("Review Repository…") { ReviewSession.chooseRepository() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
+            CommandGroup(before: .windowList) {
+                Button("Welcome to Peekaboo") { appDelegate.showStartWindow() }
+                    .keyboardShortcut("1", modifiers: [.command, .shift])
             }
             CommandGroup(after: .sidebar) {
                 Divider()
